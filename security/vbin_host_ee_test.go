@@ -274,6 +274,9 @@ func TestHostDriftVerifyAndRollback(t *testing.T) {
 		if !strings.Contains(out, "host=host-1\n") || !strings.Contains(out, "users=alice\n") {
 			t.Fatalf("%s output:\n%s", sub, out)
 		}
+		if sub == "drift" && !strings.Contains(out, "policy_live=") {
+			t.Fatalf("drift output:\n%s", out)
+		}
 	}
 	out, err := runVBin(t, eng, sid, []string{"host", "verify"})
 	if err != nil {

@@ -25,9 +25,12 @@
 // address (TargetIP), and the listener dials that address with a timeout,
 // so a DNS answer that changes after the check is not used. Ctrl-C is not intercepted: ISIG on the PTY
 // sends SIGINT to the session's foreground process group.
-// Not covered: per-source-IP auth throttling beyond internal/guard, expiry
-// or revocation of raw keys, certificate revocation lists, and the global
-// session cap (ADSSH_MAX_SESSIONS), which still bounds all users together.
+// Not covered: per-source-IP auth throttling beyond internal/guard,
+// certificate revocation lists, and the global session cap
+// (ADSSH_MAX_SESSIONS), which still bounds all users together. A raw key
+// with expiry="RFC3339" is refused at login once that instant has passed.
+// ADSSH_KEYS_REQUIRE_EXPIRY refuses a raw key that has no expiry. A running
+// listener does not reload authorized_keys.
 package sys
 
 import (
@@ -96,7 +99,10 @@ func loadOrGenerateHostKey(keyPath string) (ssh.Signer, error) {
 
 type authorizedKeySet struct {
 	// userKeys maps a marshaled raw key to the login names it may use.
-	userKeys    map[string][]string
+	userKeys map[string][]string
+	// keyExpiry is the RFC3339 deadline on that same key. A missing entry
+	// means the line named no expiry.
+	keyExpiry   map[string]time.Time
 	authorities map[string]bool
 }
 
@@ -148,19 +154,70 @@ func parseUserOption(option string) ([]string, error) {
 // authorities from an OpenSSH authorized_keys file. A direct key must carry
 // user="name[,name...]"; there is no implicit any-user key.
 func loadAuthorizedKeys(authKeysPath string) (authorizedKeySet, error) {
-	keys := authorizedKeySet{
-		userKeys:    make(map[string][]string),
-		authorities: make(map[string]bool),
-	}
-
 	data, err := os.ReadFile(authKeysPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return keys, nil
+			return newAuthorizedKeySet(), nil
 		}
-		return keys, fmt.Errorf("failed to read %s: %v", authKeysPath, err)
+		return authorizedKeySet{}, fmt.Errorf("failed to read %s: %v", authKeysPath, err)
 	}
+	return parseAuthorizedKeys(data, authKeysPath)
+}
 
+func newAuthorizedKeySet() authorizedKeySet {
+	return authorizedKeySet{
+		userKeys:    make(map[string][]string),
+		keyExpiry:   make(map[string]time.Time),
+		authorities: make(map[string]bool),
+	}
+}
+
+// keysRequireExpiry reports whether a raw key without expiry= is refused.
+// Unset, 0, false, no, and off leave existing lines working. Any other
+// value requires an expiry, so a typo fails closed.
+func keysRequireExpiry() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ADSSH_KEYS_REQUIRE_EXPIRY"))) {
+	case "", "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
+}
+
+func parseExpiryOption(option string) (time.Time, error) {
+	const prefix = "expiry="
+	value := strings.TrimPrefix(option, prefix)
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return time.Time{}, fmt.Errorf("expiry= value must be a quoted RFC3339 timestamp")
+	}
+	exp, err := time.Parse(time.RFC3339, value[1:len(value)-1])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("expiry= value must be a quoted RFC3339 timestamp")
+	}
+	return exp, nil
+}
+
+// rawKeyExpiry refuses a raw key whose deadline has passed, and a raw key
+// with no deadline when ADSSH_KEYS_REQUIRE_EXPIRY is on. now is the login
+// instant, so a long-running listener expires a key without a restart.
+func rawKeyExpiry(keys authorizedKeySet, marshaled string, now time.Time) error {
+	exp, ok := keys.keyExpiry[marshaled]
+	if !ok || exp.IsZero() {
+		if keysRequireExpiry() {
+			return fmt.Errorf("ssh: key has no expiry")
+		}
+		return nil
+	}
+	if !now.Before(exp) {
+		return fmt.Errorf("ssh: key expired")
+	}
+	return nil
+}
+
+// parseAuthorizedKeys parses the same grammar loadAuthorizedKeys reads.
+// path is used only in error text.
+func parseAuthorizedKeys(data []byte, authKeysPath string) (authorizedKeySet, error) {
+	keys := newAuthorizedKeySet()
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	lineNumber := 0
 	for scanner.Scan() {
@@ -175,6 +232,8 @@ func loadAuthorizedKeys(authKeysPath string) (authorizedKeySet, error) {
 		}
 		isAuthority := false
 		var names []string
+		var expiry time.Time
+		expirySet := false
 		for _, option := range options {
 			switch {
 			case option == "cert-authority":
@@ -188,20 +247,35 @@ func loadAuthorizedKeys(authKeysPath string) (authorizedKeySet, error) {
 					return keys, fmt.Errorf("%s line %d: %v", authKeysPath, lineNumber, err)
 				}
 				names = parsed
+			case strings.HasPrefix(option, "expiry="):
+				if expirySet {
+					return keys, fmt.Errorf("%s line %d: expiry= appears more than once", authKeysPath, lineNumber)
+				}
+				parsed, err := parseExpiryOption(option)
+				if err != nil {
+					return keys, fmt.Errorf("%s line %d: %v", authKeysPath, lineNumber, err)
+				}
+				expiry = parsed
+				expirySet = true
 			default:
 				return keys, fmt.Errorf("unsupported authorized_keys option %q on line %d", option, lineNumber)
 			}
 		}
 		marshaled := string(pubKey.Marshal())
 		switch {
-		case isAuthority && names != nil:
-			return keys, fmt.Errorf("%s line %d: user= is not valid on a cert-authority line; certificates are bound by their principals", authKeysPath, lineNumber)
+		case isAuthority && (names != nil || expirySet):
+			return keys, fmt.Errorf("%s line %d: user= and expiry= are not valid on a cert-authority line", authKeysPath, lineNumber)
 		case isAuthority:
 			keys.authorities[marshaled] = true
 		case names == nil:
 			return keys, fmt.Errorf("%s line %d: key has no user= option; bind it to its login names, e.g. user=\"alice\" %s", authKeysPath, lineNumber, pubKey.Type()+" AAAA...")
+		case !expirySet && keysRequireExpiry():
+			return keys, fmt.Errorf("%s line %d: key has no expiry= option", authKeysPath, lineNumber)
 		default:
 			keys.userKeys[marshaled] = append(keys.userKeys[marshaled], names...)
+			if expirySet {
+				keys.keyExpiry[marshaled] = expiry
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -239,6 +313,10 @@ func publicKeyCallback(keys authorizedKeySet, opts SSHServerOptions) func(ssh.Co
 				noteAuthKey(conn.RemoteAddr().String(), fp)
 				slog.Debug("ssh key not authorized for login", "addr", conn.RemoteAddr().String(), "user", conn.User(), "key_fp", fp)
 				return nil, fmt.Errorf("ssh: key %s is not authorized for this login", fp)
+			}
+			if err := rawKeyExpiry(keys, string(key.Marshal()), time.Now()); err != nil {
+				noteAuthKey(conn.RemoteAddr().String(), fp)
+				return nil, fmt.Errorf("%w (%s)", err, fp)
 			}
 			return &ssh.Permissions{}, nil
 		},

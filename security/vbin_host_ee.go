@@ -16,13 +16,18 @@ package security
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/afterdarksys/adssh/internal/safefile"
+	"golang.org/x/sys/unix"
 )
 
 type hostProfile struct {
@@ -235,7 +240,45 @@ func hostDrift(ctx context.Context, sid, sub string) error {
 	if err := eng.LogEvent(profileLog("HOST_PROFILE", p)); err != nil {
 		return fmt.Errorf("adssh: audit log failed: %w", err)
 	}
-	return writeOut(ctx, formatProfile(p))
+	text := formatProfile(p)
+	if sub == "drift" {
+		text += hostLiveDrift(p)
+	}
+	return writeOut(ctx, text)
+}
+
+// hostLiveDrift compares SHA-256 of the files named by ADSSH_POLICY and
+// ADSSH_ADMIN_KEYS with the signed profile. An unset variable is reported
+// and is not read. A symlink or an unreadable file is match=false.
+func hostLiveDrift(p hostProfile) string {
+	return "policy_live=" + liveFileHash(os.Getenv("ADSSH_POLICY"), p.PolicyHash) + "\n" +
+		"adminkeys_live=" + liveFileHash(os.Getenv("ADSSH_ADMIN_KEYS"), p.AdminKeysHash) + "\n"
+}
+
+func liveFileHash(path, want string) string {
+	if path == "" {
+		return "unset"
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return "unreadable match=false"
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() < 0 || st.Size() > 8<<20 {
+		return "unreadable match=false"
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 8<<20+1))
+	if err != nil || len(raw) > 8<<20 {
+		return "unreadable match=false"
+	}
+	sum := sha256.Sum256(raw)
+	got := hex.EncodeToString(sum[:])
+	match := "false"
+	if len(got) == len(want) && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
+		match = "true"
+	}
+	return got + " match=" + match
 }
 
 func driftMissing() error {

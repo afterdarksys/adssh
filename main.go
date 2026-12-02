@@ -118,6 +118,10 @@ func main() {
 			i++
 		case arg == "sah" && cfg.ScriptPath == "" && cmdFlag == "":
 			sahMode = true
+		case (arg == "keys" || arg == "identity" || arg == "pcap" || arg == "image" || arg == "timeline" || arg == "watch") && cfg.ScriptPath == "" && cmdFlag == "" && !sahMode:
+			// Run the virtual binary once, through the same policy gate as the REPL.
+			cmdFlag = posixCommandLine(os.Args[i:])
+			i = len(os.Args)
 		case !strings.HasPrefix(arg, "-") && cfg.ScriptPath == "" && !sahMode:
 			cfg.ScriptPath = arg
 		case arg == "--serve" || arg == "--serve-agent" || arg == "--entitlements" || arg == "--policy" || arg == "-c":
@@ -542,6 +546,22 @@ func evalLineScript(sess *engine.Session, src string) error {
 	})
 }
 
+// posixCommandLine quotes argv so a later shell parse returns the same words.
+func posixCommandLine(args []string) string {
+	var b strings.Builder
+	for i, arg := range args {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(posixSingleQuote(arg))
+	}
+	return b.String()
+}
+
+func posixSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func envTruthy(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes":
@@ -585,7 +605,12 @@ VIRTUAL BINARIES (type 'vbins' for full list)
   http        HTTP client                http https://api.example.com/v1/status
   mirror      Session supervisor         mirror list
   admin       Local admin API            admin sessions --json
-  identity    OIDC / SSH CA identity     identity status
+  keys        SSH login keys             keys generate --user NAME --out PATH
+  identity    OAuth2 device / OIDC / CA  identity login --username USER
+  pcap        Capture file flows         pcap FILE
+  image       Disk image reader          image ls FILE
+  timeline    Verified audit timeline    timeline
+  watch       File baselines             watch baseline check FILE
   sah         sah/1 stdio (ADSSH_SAH)    ADSSH_SAH=1 adssh sah
   gateway     Policy TCP gateway         gateway start --target host:22
   lease       Command secret lease       lease --from vault:path?field=token --as TOKEN -- cmd

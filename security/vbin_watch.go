@@ -17,9 +17,12 @@ import (
 )
 
 // Threats: hashes detect changes relative to an explicit baseline, not malicious
-// changes by the OS account itself. State is isolated by engine and session and
-// lives only for this process. Failed reads never replace a baseline. No
-// background task, external notification, or durable integrity claim is made.
+// changes by the OS account itself. The set/get/remove/list verbs keep state
+// in this process only. watch baseline writes a private store that survives
+// the session: the directory is mode 0700, each record is mode 0600, a symlink
+// is refused, and a failed audit writes nothing. rebaseline is the only
+// replace. check does not update the record. History keeps 32 previous
+// hashes. No background poller runs. Failed reads never replace a baseline.
 type watchRecord struct {
 	Path          string     `json:"path"`
 	SHA256        string     `json:"sha256"`
@@ -92,12 +95,21 @@ type watchBinary struct{}
 
 func (watchBinary) Name() string { return "watch" }
 func (watchBinary) Description() string {
-	return "Track file hashes and observation times within this shell session"
+	return "Track file hashes in this session and in a private baseline store"
 }
 func (watchBinary) Usage() string {
-	return "watch <set|get|remove> hash <file> | watch list (session-local; not Unix watch)"
+	return `watch <set|get|remove> hash FILE | watch list
+watch baseline <set|check|rebaseline|history> FILE
+
+set, get, remove, and list stay in this process. baseline writes a private
+store under ADSSH_BASELINE_DIR, or ~/.adssh/baselines. set refuses when a
+baseline already exists. rebaseline replaces it and keeps the previous hash.
+check reports a mismatch and leaves the stored hash as it is.`
 }
 func (watchBinary) Run(ctx context.Context, args []string) error {
+	if len(args) >= 2 && args[1] == "baseline" {
+		return watchBaseline(ctx, args[2:])
+	}
 	eng := engineFromContext(ctx)
 	state := eng.fileWatches()
 	session := SessionIDFromContext(ctx)

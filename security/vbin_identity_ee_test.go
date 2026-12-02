@@ -3,6 +3,7 @@
 package security
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterdarksys/adssh/internal/sys"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -220,5 +222,83 @@ func TestIssueSSHCertificate(t *testing.T) {
 	}
 	if cert.SignatureKey == nil || string(cert.SignatureKey.Marshal()) != string(ca.Public.Marshal()) {
 		t.Fatal("certificate was not signed by generated CA")
+	}
+}
+
+func TestIdentityIssueRequiresOIDC(t *testing.T) {
+	dir := t.TempDir()
+	caPath := filepath.Join(dir, "ca")
+	userPath := filepath.Join(dir, "user.pub")
+	certPath := filepath.Join(dir, "user-cert.pub")
+	ca, err := sshKeygenRSA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := sshKeygenRSA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caPath, ca.PrivatePEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userPath, ssh.MarshalAuthorizedKey(user.Public), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"identity", "ssh-ca", "issue", "--ca", caPath, "--pub", userPath, "--principal", "alice", "--out", certPath}
+
+	var stdout bytes.Buffer
+	err = (identityBinary{}).Run(keysCtx(t, &stdout), args)
+	if err == nil || !strings.Contains(err.Error(), "active registered session") || stdout.Len() != 0 {
+		t.Fatalf("no session err=%v stdout=%q", err, stdout.String())
+	}
+	if _, statErr := os.Stat(certPath); !os.IsNotExist(statErr) {
+		t.Fatal("refused issue wrote a certificate")
+	}
+
+	const sid = "issue-oidc"
+	sess := &sys.Session{ID: sid, User: "alice"}
+	if err := sys.RegisterSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sys.UnregisterSession(sid) })
+	sess.SetIdentitySource(sys.IdentitySourceDeviceLogin)
+	ctx := WithSessionID(keysCtx(t, &stdout), sid)
+	err = (identityBinary{}).Run(ctx, args)
+	if err == nil || !strings.Contains(err.Error(), "oidc-verified") || stdout.Len() != 0 {
+		t.Fatalf("device login err=%v stdout=%q", err, stdout.String())
+	}
+
+	sess.SetIdentitySource(sys.IdentitySourceOIDCVerified)
+	stdout.Reset()
+	err = (identityBinary{}).Run(ctx, []string{"identity", "ssh-ca", "issue", "--ca", caPath, "--pub", userPath, "--principal", "mallory", "--out", certPath})
+	if err == nil || !strings.Contains(err.Error(), "not the verified user") || stdout.Len() != 0 {
+		t.Fatalf("wrong principal err=%v stdout=%q", err, stdout.String())
+	}
+
+	stdout.Reset()
+	if err := (identityBinary{}).Run(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, _, _, err := ssh.ParseAuthorizedKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, ok := pub.(*ssh.Certificate)
+	if !ok || len(cert.ValidPrincipals) != 1 || cert.ValidPrincipals[0] != "alice" {
+		t.Fatalf("cert principals = %#v", pub)
+	}
+	if !strings.Contains(stdout.String(), "principals=alice") {
+		t.Fatalf("stdout=%q", stdout.String())
+	}
+}
+
+func TestIdentityLoginRequiresUsername(t *testing.T) {
+	err := (identityBinary{}).Run(testHandlerCtx(), []string{"identity", "login"})
+	if err == nil || !strings.Contains(err.Error(), "--username is required") {
+		t.Fatalf("identity login without a username: %v", err)
 	}
 }

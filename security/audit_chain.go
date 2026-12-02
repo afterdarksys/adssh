@@ -519,6 +519,69 @@ func (e *Engine) VerifyChain(path string) (ok bool, badSeq int64, err error) {
 	return true, -1, nil
 }
 
+// readLedgerEntries returns every ledger entry after checking each HMAC.
+// A symlink, a non-regular file, or a file larger than maxBytes is refused
+// before any entry is returned. A broken link returns no entries.
+func (e *Engine) readLedgerEntries(path string, maxBytes int64) ([]ChainEntry, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("open ledger: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("ledger is not a regular file")
+	}
+	if info.Size() < 0 || info.Size() > maxBytes {
+		return nil, fmt.Errorf("ledger exceeds %d bytes", maxBytes)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open ledger: %v", err)
+	}
+	defer f.Close()
+
+	e.chainMu.Lock()
+	key := append([]byte(nil), e.chainKey...)
+	e.chainMu.Unlock()
+	defer func() {
+		for i := range key {
+			key[i] = 0
+		}
+	}()
+	if len(key) != 32 {
+		return nil, fmt.Errorf("chain not initialized")
+	}
+
+	var prev string
+	var out []ChainEntry
+	scanner := newChainScanner(f)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry ChainEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return nil, fmt.Errorf("parse error at seq ~%d: %v", entry.Seq, err)
+		}
+		expected, hashErr := computeHash(key, prev, entry)
+		if hashErr != nil {
+			return nil, hashErr
+		}
+		if entry.Hash != expected {
+			return nil, fmt.Errorf("ledger link %d does not verify", entry.Seq)
+		}
+		prev = entry.Hash
+		out = append(out, entry)
+		if len(out) > 8192 {
+			return nil, fmt.Errorf("ledger has more than 8192 events")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan error: %v", err)
+	}
+	return out, nil
+}
+
 // VerifyChain reads every line of the ledger and recomputes each hash.
 //
 // Deprecated: use Engine methods; retained for the binary until the engine facade lands.

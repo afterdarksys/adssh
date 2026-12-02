@@ -37,14 +37,21 @@ type sshGeneratedKey struct {
 
 func (identityBinary) Name() string { return "identity" }
 func (identityBinary) Description() string {
-	return "Log in with an opaque device bearer, import OIDC identity, and issue short-lived SSH user certificates"
+	return "Prove a person with OAuth2 device login, import OIDC identity, and issue short-lived SSH user certificates"
 }
 func (identityBinary) Usage() string {
 	return `identity status [--json]
+identity login --username USER [--url ADSSH_CONTROLPLANE_URL] [--token-file PATH] [--interval duration] [--timeout duration]
 identity device login --username USER [--url ADSSH_CONTROLPLANE_URL] [--token-file PATH] [--interval duration] [--timeout duration]
 identity oidc import (--token token|--token-file path|--env name) [--provider login|admin] [--user-claim claim] [--group-claim claim]
 identity ssh-ca init --out ca_key
-identity ssh-ca issue --ca ca_key --pub user.pub --principal name [--principal group] --for duration --out user-cert.pub`
+identity ssh-ca issue --ca ca_key --pub user.pub --principal name [--for duration] --out user-cert.pub
+
+identity login is the OAuth2 device-code flow. It proves the person and sets
+the session user. It does not open the SSH listener and it does not replace
+a key or a certificate. identity ssh-ca issue requires an oidc-verified
+session, and every principal must be that verified user. Device login does
+not mint a certificate.`
 }
 
 func (identityBinary) Run(ctx context.Context, args []string) error {
@@ -54,6 +61,8 @@ func (identityBinary) Run(ctx context.Context, args []string) error {
 	switch args[1] {
 	case "status":
 		return identityStatus(ctx, args[2:])
+	case "login":
+		return identityDeviceLogin(ctx, args[2:])
 	case "device":
 		if len(args) >= 3 && args[2] == "login" {
 			return identityDeviceLogin(ctx, args[3:])
@@ -634,12 +643,16 @@ func identitySSHCAIssue(ctx context.Context, args []string) error {
 			return fmt.Errorf("identity ssh-ca issue: unknown option %q", args[i])
 		}
 	}
+	verified, err := requireOIDCIssue(ctx, opts.Principals)
+	if err != nil {
+		return err
+	}
 	cert, err := issueSSHCertificate(opts)
 	if err != nil {
 		return err
 	}
-	if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CERT_ISSUE: out=%s principals=%s ttl=%s",
-		opts.OutPath, strings.Join(opts.Principals, ","), opts.TTL)); err != nil {
+	if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CERT_ISSUE: out=%s user=%s principals=%s ttl=%s",
+		opts.OutPath, verified, strings.Join(opts.Principals, ","), opts.TTL)); err != nil {
 		return fmt.Errorf("identity ssh-ca issue: audit: %w", err)
 	}
 	if err := os.WriteFile(opts.OutPath, ssh.MarshalAuthorizedKey(cert), 0o644); err != nil {
@@ -648,6 +661,30 @@ func identitySSHCAIssue(ctx context.Context, args []string) error {
 	fmt.Fprintf(hc.Stdout, "identity: ssh cert=%s principals=%s valid_for=%s\n",
 		opts.OutPath, strings.Join(opts.Principals, ","), opts.TTL)
 	return nil
+}
+
+// requireOIDCIssue refuses certificate minting unless this session imported
+// a verified OIDC token and every principal is that Unix user. Device login
+// stores an opaque bearer and a client-chosen name, which is not proof of
+// the account the certificate would name.
+func requireOIDCIssue(ctx context.Context, principals []string) (string, error) {
+	session := sys.GetSession(SessionIDFromContext(ctx))
+	if session == nil {
+		return "", fmt.Errorf("identity ssh-ca issue: requires an active registered session")
+	}
+	if session.IdentitySource() != sys.IdentitySourceOIDCVerified {
+		return "", fmt.Errorf("identity ssh-ca issue: requires an oidc-verified session; device login does not mint a certificate")
+	}
+	user := session.Info().User
+	if user == "" || len(principals) == 0 {
+		return "", fmt.Errorf("identity ssh-ca issue: every principal must be the verified user")
+	}
+	for _, principal := range principals {
+		if principal != user {
+			return "", fmt.Errorf("identity ssh-ca issue: principal %q is not the verified user %q", principal, user)
+		}
+	}
+	return user, nil
 }
 
 type sshIssueOptions struct {
