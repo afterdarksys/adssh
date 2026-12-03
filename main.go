@@ -118,7 +118,7 @@ func main() {
 			i++
 		case arg == "sah" && cfg.ScriptPath == "" && cmdFlag == "":
 			sahMode = true
-		case (arg == "keys" || arg == "identity" || arg == "pcap" || arg == "image" || arg == "timeline" || arg == "watch") && cfg.ScriptPath == "" && cmdFlag == "" && !sahMode:
+		case (arg == "keys" || arg == "identity" || arg == "pcap" || arg == "image" || arg == "log" || arg == "timeline" || arg == "watch") && cfg.ScriptPath == "" && cmdFlag == "" && !sahMode:
 			// Run the virtual binary once, through the same policy gate as the REPL.
 			cmdFlag = posixCommandLine(os.Args[i:])
 			i = len(os.Args)
@@ -608,6 +608,7 @@ VIRTUAL BINARIES (type 'vbins' for full list)
   keys        SSH login keys             keys generate --user NAME --out PATH
   identity    OAuth2 device / OIDC / CA  identity login --username USER
   pcap        Capture file flows         pcap FILE
+  log         Structured text logs       log sshd FILE count FIELD
   image       Disk image reader          image ls FILE
   timeline    Verified audit timeline    timeline
   watch       File baselines             watch baseline check FILE

@@ -6,6 +6,7 @@
 
 - `host drift` compares the signed listeners, packages, sysctls, and units with read-only files. A missing observation root is `unset`. A mismatch is printed. The profile is left unchanged, and drift does not run systemctl or a package manager. `host status` stays the signed profile.
 - `image` refuses an ISO9660 path table larger than 1 MiB or an unterminated volume-descriptor scan, an ext4 group-descriptor table larger than 1 MiB or a zero blocks-per-group, and a squashfs 4.0 fragment index larger than 1 MiB, before the library allocates them.
+- `log` reads a text log read-only and prints sshd and sudo fields as JSON, or totals one field with `count`. A symlink, a device, and a file over 64 MiB are refused. A stamp with no year stays blank. The audit line records the path and the counts.
 
 ## v0.10.0 (2026-10-18)
 

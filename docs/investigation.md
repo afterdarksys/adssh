@@ -1,7 +1,7 @@
 # File investigation commands
 
-`filter` and `watch` are portable in-process commands, available through normal
-shell execution and MCP `run_shell`. The shell applies its existing policy,
+`filter`, `log`, and `watch` are portable in-process commands, available through
+normal shell execution and MCP `run_shell`. The shell applies its existing policy,
 entitlement, and audit checks before dispatch.
 
 ## Filter text
@@ -18,6 +18,19 @@ no larger than 64 MiB; lines are limited to 1 MiB and patterns to 64 KiB.
 Final-component symlinks, devices, and FIFOs are refused. Output is streaming:
 an error later in the file can follow already-emitted matches. Check the exit
 status before treating output as complete.
+
+## Read structured logs
+
+```sh
+log sshd /var/log/auth.log where event=failed
+log sshd /var/log/auth.log count from
+log sudo /var/log/auth.log
+log /var/log/messages
+```
+
+`log` prints one JSON object per event. `syslog` is the default parser and reads the envelope. `sshd` keeps sshd and sshd-session lines. `sudo` keeps sudo lines and fills the user, the target account, and the command. `count` totals one field in the process and prints the totals. `where` keeps events whose field equals the value.
+
+The file is opened read-only. A symlink, a device, a directory, and a file over 64 MiB are refused. A line over 1 MiB refuses the file before any output. A stamp with no year is an empty `ts`. A line the message parser does not recognize is `event=unparsed` with the message capped at 512 bytes. The audit line records the path, the parser, and the counts.
 
 ## Track hashes
 
