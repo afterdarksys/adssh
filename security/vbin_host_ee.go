@@ -8,12 +8,18 @@
 // profile_rejected. chmod failure is returned as-is and does not restore the
 // previous profile. Agents cannot run host. Recovery and quarantine refuse
 // commit and rollback.
+// host drift compares the signed listeners, packages, sysctls, and units
+// with files it opens read-only. A missing observation root is unset. A
+// mismatch is printed. The profile is not rewritten, and drift does not
+// run systemctl or a package manager.
 // Non-goals: host does not start sshd and does not treat a lease id as
 // authorization. Widening is not an emergency allow-all.
 
 package security
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -22,8 +28,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/afterdarksys/adssh/internal/safefile"
@@ -250,9 +259,319 @@ func hostDrift(ctx context.Context, sid, sub string) error {
 // hostLiveDrift compares SHA-256 of the files named by ADSSH_POLICY and
 // ADSSH_ADMIN_KEYS with the signed profile. An unset variable is reported
 // and is not read. A symlink or an unreadable file is match=false.
+// It also compares the signed listeners, packages, sysctls, and units
+// with the observation roots. An absent root is unset. Nothing is written.
 func hostLiveDrift(p hostProfile) string {
 	return "policy_live=" + liveFileHash(os.Getenv("ADSSH_POLICY"), p.PolicyHash) + "\n" +
-		"adminkeys_live=" + liveFileHash(os.Getenv("ADSSH_ADMIN_KEYS"), p.AdminKeysHash) + "\n"
+		"adminkeys_live=" + liveFileHash(os.Getenv("ADSSH_ADMIN_KEYS"), p.AdminKeysHash) + "\n" +
+		liveList("listeners", p.Listeners, observeListeners()) +
+		liveList("packages", p.Packages, observePackages()) +
+		liveList("sysctls", p.Sysctls, observeSysctls(p.Sysctls)) +
+		liveList("units", p.Units, observeUnits())
+}
+
+// hostObserve is the read-only roots drift uses. Tests point it at fixtures.
+type hostObserveRoots struct {
+	procNet string
+	procSys string
+	dpkg    string
+	apk     string
+	units   []string
+}
+
+var hostObserve = hostObserveRoots{
+	procNet: "/proc/net",
+	procSys: "/proc/sys",
+	dpkg:    "/var/lib/dpkg/status",
+	apk:     "/lib/apk/db/installed",
+	units: []string{
+		"/etc/systemd/system",
+		"/usr/lib/systemd/system",
+		"/lib/systemd/system",
+	},
+}
+
+type observedSet struct {
+	ok         bool
+	unreadable bool
+	names      []string
+}
+
+func liveList(label string, want []string, got observedSet) string {
+	if got.unreadable {
+		return label + "_live=unreadable\n"
+	}
+	if !got.ok {
+		return label + "_live=unset\n"
+	}
+	have := make(map[string]struct{}, len(got.names))
+	for _, n := range got.names {
+		have[n] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(want))
+	var missing, extra []string
+	for _, w := range want {
+		seen[w] = struct{}{}
+		if _, ok := have[w]; !ok {
+			missing = append(missing, w)
+		}
+	}
+	for n := range have {
+		if _, ok := seen[n]; !ok {
+			extra = append(extra, n)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) == 0 && len(extra) == 0 {
+		return label + "_live=match=true\n"
+	}
+	var b strings.Builder
+	b.WriteString(label + "_live=")
+	if len(missing) > 0 {
+		b.WriteString("missing=")
+		b.WriteString(capJoin(missing))
+	}
+	if len(extra) > 0 {
+		if len(missing) > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString("extra=")
+		b.WriteString(capJoin(extra))
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
+func capJoin(names []string) string {
+	const max = 16
+	if len(names) <= max {
+		return strings.Join(names, ",")
+	}
+	return strings.Join(names[:max], ",") + ",+" + strconv.Itoa(len(names)-max)
+}
+
+func observeListeners() observedSet {
+	var names []string
+	found := false
+	for _, name := range []string{"tcp", "tcp6"} {
+		path := filepath.Join(hostObserve.procNet, name)
+		raw, st, err := readObserve(path, 8<<20)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || st == nil {
+			return observedSet{unreadable: true}
+		}
+		found = true
+		sc := bufio.NewScanner(bytes.NewReader(raw))
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+		first := true
+		n := 0
+		for sc.Scan() {
+			if first {
+				first = false
+				continue
+			}
+			n++
+			if n > 4096 {
+				return observedSet{unreadable: true}
+			}
+			fields := strings.Fields(sc.Text())
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			addr, ok := procListenToken(fields[1])
+			if ok && validToken(addr) {
+				names = append(names, addr)
+			}
+		}
+		if sc.Err() != nil {
+			return observedSet{unreadable: true}
+		}
+	}
+	if !found {
+		return observedSet{}
+	}
+	return observedSet{ok: true, names: names}
+}
+
+func procListenToken(hexaddr string) (string, bool) {
+	parts := strings.Split(hexaddr, ":")
+	if len(parts) != 2 {
+		return "", false
+	}
+	port, err := strconv.ParseUint(parts[1], 16, 16)
+	if err != nil {
+		return "", false
+	}
+	switch len(parts[0]) {
+	case 8:
+		v, err := strconv.ParseUint(parts[0], 16, 32)
+		if err != nil {
+			return "", false
+		}
+		ip := net.IPv4(byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+		return ip.String() + ":" + strconv.FormatUint(port, 10), true
+	case 32:
+		b, err := hex.DecodeString(parts[0])
+		if err != nil || len(b) != 16 {
+			return "", false
+		}
+		for i := 0; i < 16; i += 4 {
+			b[i], b[i+1], b[i+2], b[i+3] = b[i+3], b[i+2], b[i+1], b[i]
+		}
+		return "[" + net.IP(b).String() + "]:" + strconv.FormatUint(port, 10), true
+	default:
+		return "", false
+	}
+}
+
+func observePackages() observedSet {
+	if raw, _, err := readObserve(hostObserve.dpkg, 8<<20); err == nil {
+		return packageNames(raw, "Package: ")
+	} else if !os.IsNotExist(err) {
+		return observedSet{unreadable: true}
+	}
+	if raw, _, err := readObserve(hostObserve.apk, 8<<20); err == nil {
+		return packageNames(raw, "P:")
+	} else if !os.IsNotExist(err) {
+		return observedSet{unreadable: true}
+	}
+	return observedSet{}
+}
+
+func packageNames(raw []byte, prefix string) observedSet {
+	var names []string
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		name := strings.TrimSpace(line[len(prefix):])
+		if !validToken(name) {
+			continue
+		}
+		names = append(names, name)
+		if len(names) > 100000 {
+			return observedSet{unreadable: true}
+		}
+	}
+	if sc.Err() != nil {
+		return observedSet{unreadable: true}
+	}
+	return observedSet{ok: true, names: names}
+}
+
+func observeSysctls(want []string) observedSet {
+	st, err := os.Lstat(hostObserve.procSys)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return observedSet{}
+		}
+		return observedSet{unreadable: true}
+	}
+	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return observedSet{unreadable: true}
+	}
+	var names []string
+	for _, key := range want {
+		if !sysctlKeyOK(key) {
+			continue
+		}
+		full := filepath.Join(hostObserve.procSys, strings.ReplaceAll(key, ".", string(os.PathSeparator)))
+		rel, err := filepath.Rel(hostObserve.procSys, full)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			continue
+		}
+		info, err := os.Lstat(full)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		names = append(names, key)
+	}
+	return observedSet{ok: true, names: names}
+}
+
+func sysctlKeyOK(key string) bool {
+	if !validToken(key) || strings.Contains(key, "/") || strings.Contains(key, "..") {
+		return false
+	}
+	if strings.HasPrefix(key, ".") || strings.HasSuffix(key, ".") || strings.Contains(key, "..") {
+		return false
+	}
+	return true
+}
+
+func observeUnits() observedSet {
+	var dirs []string
+	for _, dir := range hostObserve.units {
+		st, err := os.Lstat(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return observedSet{unreadable: true}
+		}
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return observedSet{unreadable: true}
+		}
+		dirs = append(dirs, dir)
+	}
+	if len(dirs) == 0 {
+		return observedSet{}
+	}
+	seen := map[string]struct{}{}
+	var names []string
+	for _, dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return observedSet{unreadable: true}
+		}
+		if len(ents) > 4096 {
+			return observedSet{unreadable: true}
+		}
+		for _, e := range ents {
+			name := e.Name()
+			if name != filepath.Base(name) || strings.Contains(name, "..") || !validToken(name) {
+				continue
+			}
+			if e.IsDir() {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			names = append(names, name)
+		}
+	}
+	return observedSet{ok: true, names: names}
+}
+
+func readObserve(path string, max int64) ([]byte, os.FileInfo, error) {
+	if path == "" {
+		return nil, nil, os.ErrNotExist
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() < 0 || st.Size() > max {
+		return nil, st, errors.New("host: unreadable observation")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil || int64(len(raw)) > max {
+		return nil, st, errors.New("host: unreadable observation")
+	}
+	return raw, st, nil
 }
 
 func liveFileHash(path, want string) string {

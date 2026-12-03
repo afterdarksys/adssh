@@ -6,9 +6,14 @@
 // given a path that climbs out of the image. Directory listings and cat
 // are capped. A FAT32 header whose table would be larger than the file,
 // or larger than 32 MiB, is refused before the library allocates it.
-// The audit line carries the path, the operation, and counts, never file
-// bytes. Not covered: deleted-file carving. The library reads the
-// filesystem that is still there.
+// An ISO9660 primary descriptor whose path table is larger than 1 MiB,
+// or whose volume descriptors never terminate, is refused the same way.
+// An ext4 superblock whose group descriptor table would exceed 1 MiB,
+// or whose blocks-per-group is zero, is refused before that allocation.
+// A squashfs 4.0 superblock whose fragment index would exceed 1 MiB is
+// refused before that allocation. The audit line carries the path, the
+// operation, and counts, never file bytes. Not covered: deleted-file
+// carving. The library reads the filesystem that is still there.
 package security
 
 import (
@@ -352,7 +357,7 @@ func imageFilesystem(d *disk.Disk, part int) (filesystem.FileSystem, error) {
 		}
 		start = raw[part-1].GetStart()
 	}
-	if fatClaimTooLarge(d, start) {
+	if fatClaimTooLarge(d, start) || isoClaimTooLarge(d, start) || ext4ClaimTooLarge(d, start) || squashClaimTooLarge(d, start) {
 		return nil, errImageHeader
 	}
 	return d.GetFilesystem(part)
@@ -383,6 +388,107 @@ func fatClaimTooLarge(d *disk.Disk, start int64) bool {
 	}
 	remain := d.Size - start
 	return remain < int64(sectorsPerFat)*512
+}
+
+const imageMaxTable = 1 << 20
+
+func readExact(d *disk.Disk, off int64, n int) ([]byte, bool) {
+	if off < 0 || n <= 0 {
+		return nil, false
+	}
+	buf := make([]byte, n)
+	got, err := d.Backend.ReadAt(buf, off)
+	if err != nil || got < n {
+		return nil, false
+	}
+	return buf, true
+}
+
+// isoClaimTooLarge refuses a CD001 header whose path table is larger than
+// imageMaxTable, or which has no terminator in the first 16 descriptors.
+// diskfs allocates the path table and walks descriptors until type 255.
+func isoClaimTooLarge(d *disk.Disk, start int64) bool {
+	const (
+		systemArea = 32 * 1024
+		vdSize     = 2048
+		maxVD      = 16
+	)
+	first, ok := readExact(d, start+systemArea, vdSize)
+	if !ok || string(first[1:6]) != "CD001" {
+		return false
+	}
+	terminated := false
+	for i := 0; i < maxVD; i++ {
+		desc, ok := readExact(d, start+systemArea+int64(i*vdSize), vdSize)
+		if !ok {
+			return true
+		}
+		if desc[0] == 255 {
+			terminated = true
+			break
+		}
+		if desc[0] != 1 {
+			continue
+		}
+		le := binary.LittleEndian.Uint32(desc[132:136])
+		be := binary.BigEndian.Uint32(desc[136:140])
+		if le > imageMaxTable || be > imageMaxTable || le != be {
+			return true
+		}
+	}
+	return !terminated
+}
+
+// ext4ClaimTooLarge refuses a superblock whose group-descriptor table
+// would exceed imageMaxTable. diskfs multiplies the descriptor size by
+// the group count and allocates that many bytes. A zero blocks-per-group
+// divides by zero in that count.
+func ext4ClaimTooLarge(d *disk.Disk, start int64) bool {
+	const superblockSize = 1024
+	sb, ok := readExact(d, start+superblockSize, superblockSize)
+	if !ok || binary.LittleEndian.Uint16(sb[0x38:0x3a]) != 0xef53 {
+		return false
+	}
+	blocksPerGroup := binary.LittleEndian.Uint32(sb[0x20:0x24])
+	if blocksPerGroup == 0 {
+		return true
+	}
+	logBlock := binary.LittleEndian.Uint32(sb[0x18:0x1c])
+	if logBlock > 6 {
+		return true
+	}
+	blockCount := uint64(binary.LittleEndian.Uint32(sb[0x4:0x8]))
+	if binary.LittleEndian.Uint32(sb[0x60:0x64])&0x80 != 0 {
+		blockCount |= uint64(binary.LittleEndian.Uint32(sb[0x150:0x154])) << 32
+	}
+	if blockCount > 1<<40 {
+		return true
+	}
+	gdSize := uint64(binary.LittleEndian.Uint16(sb[0xfe:0x100]))
+	if gdSize != 0 && gdSize != 32 && gdSize != 64 {
+		return true
+	}
+	groups := (blockCount + uint64(blocksPerGroup) - 1) / uint64(blocksPerGroup)
+	return groups > 1<<20 || gdSize*groups > imageMaxTable
+}
+
+// squashClaimTooLarge refuses a squashfs 4.0 superblock whose fragment
+// index would exceed imageMaxTable. Other magics and versions are left
+// to the library, which rejects them before that allocation.
+func squashClaimTooLarge(d *disk.Disk, start int64) bool {
+	sb, ok := readExact(d, start, 96)
+	if !ok || binary.LittleEndian.Uint32(sb[0:4]) != 0x73717368 {
+		return false
+	}
+	if binary.LittleEndian.Uint16(sb[28:30]) != 4 || binary.LittleEndian.Uint16(sb[30:32]) != 0 {
+		return false
+	}
+	fragments := binary.LittleEndian.Uint32(sb[16:20])
+	blocks := uint64(fragments) / 512
+	if fragments%512 != 0 {
+		blocks++
+	}
+	return blocks > uint64(imageMaxTable)/8
 }
 
 func wholeDiskFS(d *disk.Disk) (filesystem.FileSystem, string, error) {

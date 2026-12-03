@@ -165,6 +165,101 @@ func TestImageRefusesOversizedFAT(t *testing.T) {
 	}
 }
 
+func TestImageRefusesOversizedISOExt4AndSquash(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		body []byte
+	}{
+		{"iso-path-table", isoHeader(t, 0x7fffffff, true)},
+		{"iso-no-terminator", isoHeader(t, 512, false)},
+		{"ext4-gdt", ext4Header(1, 0x00ffffff, 64)},
+		{"ext4-zero-group", ext4Header(0, 100, 32)},
+		{"squash-fragments", squashHeader(0x0fffffff)},
+	}
+	for _, tc := range cases {
+		img := filepath.Join(dir, tc.name+".img")
+		if err := os.WriteFile(img, tc.body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout bytes.Buffer
+		err := (imageBinary{}).Run(keysCtx(t, &stdout), []string{"image", "partitions", img})
+		if err == nil || !strings.Contains(err.Error(), "refusing filesystem header") || stdout.Len() != 0 {
+			t.Fatalf("%s err=%v stdout=%q", tc.name, err, stdout.String())
+		}
+	}
+}
+
+func TestImageSmallHeaderIsNotRefused(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.img")
+	if err := os.WriteFile(plain, make([]byte, 512), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	iso := filepath.Join(dir, "iso.img")
+	if err := os.WriteFile(iso, isoHeader(t, 512, true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, img := range []string{plain, iso} {
+		var stdout bytes.Buffer
+		err := (imageBinary{}).Run(keysCtx(t, &stdout), []string{"image", "partitions", img})
+		if err == nil || strings.Contains(err.Error(), "refusing filesystem header") || stdout.Len() != 0 {
+			t.Fatalf("%s err=%v stdout=%q", img, err, stdout.String())
+		}
+	}
+}
+
+func isoHeader(t *testing.T, pathTable uint32, terminator bool) []byte {
+	t.Helper()
+	const (
+		systemArea = 32 * 1024
+		vdSize     = 2048
+	)
+	n := systemArea + vdSize
+	if !terminator {
+		n = systemArea + 16*vdSize
+	} else {
+		n = systemArea + 2*vdSize
+	}
+	body := make([]byte, n)
+	writeVD := func(i int, kind byte) {
+		off := systemArea + i*vdSize
+		body[off] = kind
+		copy(body[off+1:off+6], "CD001")
+		if kind == 1 {
+			binary.LittleEndian.PutUint32(body[off+132:off+136], pathTable)
+			binary.BigEndian.PutUint32(body[off+136:off+140], pathTable)
+		}
+	}
+	if terminator {
+		writeVD(0, 1)
+		writeVD(1, 255)
+		return body
+	}
+	for i := 0; i < 16; i++ {
+		writeVD(i, 1)
+	}
+	return body
+}
+
+func ext4Header(blocksPerGroup, blockCount uint32, gdSize uint16) []byte {
+	body := make([]byte, 2048)
+	sb := 1024
+	binary.LittleEndian.PutUint32(body[sb+0x4:sb+0x8], blockCount)
+	binary.LittleEndian.PutUint32(body[sb+0x20:sb+0x24], blocksPerGroup)
+	binary.LittleEndian.PutUint16(body[sb+0x38:sb+0x3a], 0xef53)
+	binary.LittleEndian.PutUint16(body[sb+0xfe:sb+0x100], gdSize)
+	return body
+}
+
+func squashHeader(fragments uint32) []byte {
+	body := make([]byte, 96)
+	binary.LittleEndian.PutUint32(body[0:4], 0x73717368)
+	binary.LittleEndian.PutUint32(body[16:20], fragments)
+	binary.LittleEndian.PutUint16(body[28:30], 4)
+	return body
+}
+
 func TestImageSourceIsReadOnly(t *testing.T) {
 	src, err := os.ReadFile("vbin_image.go")
 	if err != nil {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `host drift` compares the signed listeners, packages, sysctls, and units with read-only files. A missing observation root is `unset`. A mismatch is printed. The profile is left unchanged, and drift does not run systemctl or a package manager. `host status` stays the signed profile.
+- `image` refuses an ISO9660 path table larger than 1 MiB or an unterminated volume-descriptor scan, an ext4 group-descriptor table larger than 1 MiB or a zero blocks-per-group, and a squashfs 4.0 fragment index larger than 1 MiB, before the library allocates them.
+
 ## v0.10.0 (2026-10-18)
 
 The first tagged release since v0.9.0 (70 commits). It is a breaking release for embedders and for anyone who built from the default branch.

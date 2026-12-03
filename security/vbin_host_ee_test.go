@@ -274,8 +274,11 @@ func TestHostDriftVerifyAndRollback(t *testing.T) {
 		if !strings.Contains(out, "host=host-1\n") || !strings.Contains(out, "users=alice\n") {
 			t.Fatalf("%s output:\n%s", sub, out)
 		}
-		if sub == "drift" && !strings.Contains(out, "policy_live=") {
+		if sub == "drift" && (!strings.Contains(out, "policy_live=") || !strings.Contains(out, "listeners_live=")) {
 			t.Fatalf("drift output:\n%s", out)
+		}
+		if sub == "status" && strings.Contains(out, "listeners_live=") {
+			t.Fatalf("status included live lists:\n%s", out)
 		}
 	}
 	out, err := runVBin(t, eng, sid, []string{"host", "verify"})
@@ -296,4 +299,137 @@ func TestHostDriftVerifyAndRollback(t *testing.T) {
 		t.Fatal("rollback did not install the previous profile")
 	}
 	_ = prev
+}
+
+func TestHostDriftComparesLiveLists(t *testing.T) {
+	eng, _, sid, dir, inst, _, k1, _ := armHost(t)
+	prevRoots := hostObserve
+	t.Cleanup(func() { hostObserve = prevRoots })
+
+	root := filepath.Join(dir, "live")
+	unitDir := filepath.Join(root, "units")
+	sysDir := filepath.Join(root, "proc", "sys", "net", "ipv4")
+	netDir := filepath.Join(root, "proc", "net")
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sysDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(netDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tcp := "  sl  local_address rem_address   st\n" +
+		"   0: 00000000:0016 00000000:0000 0A 00000000:00000000\n" +
+		"   1: 00000000:0050 00000000:0000 0A 00000000:00000000\n" +
+		"   2: 0100007F:0016 00000000:0000 01 00000000:00000000\n"
+	if err := os.WriteFile(filepath.Join(netDir, "tcp"), []byte(tcp), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := "Package: nginx\nStatus: install ok installed\n\nPackage: bash\nStatus: install ok installed\n"
+	if err := os.WriteFile(filepath.Join(root, "status"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sysDir, "ip_forward"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, "nginx.service"), []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, "ssh.service"), []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "SECRET-OUTSIDE")
+	if err := os.WriteFile(outside, []byte("SECRET-OUTSIDE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hostObserve = hostObserveRoots{
+		procNet: netDir,
+		procSys: filepath.Join(root, "proc", "sys"),
+		dpkg:    filepath.Join(root, "status"),
+		apk:     filepath.Join(root, "missing-apk"),
+		units:   []string{unitDir},
+	}
+
+	p := sampleProfile(nil, "", "")
+	p.Listeners = []string{"0.0.0.0:22"}
+	p.Packages = []string{"nginx"}
+	p.Sysctls = []string{"net.ipv4.ip_forward"}
+	p.Units = []string{"nginx.service"}
+	signed := signProfile(t, p, k1)
+	if err := os.WriteFile(inst, signed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runVBin(t, eng, sid, []string{"host", "drift"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"listeners_live=extra=0.0.0.0:80",
+		"packages_live=extra=bash",
+		"sysctls_live=match=true",
+		"units_live=extra=ssh.service",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "SECRET-OUTSIDE") {
+		t.Fatalf("drift printed a file outside the unit dir:\n%s", out)
+	}
+	got, err := os.ReadFile(inst)
+	if err != nil || !bytes.Equal(got, signed) {
+		t.Fatal("drift rewrote the profile")
+	}
+
+	p.Listeners = []string{"127.0.0.1:9", "../tcp"}
+	p.Sysctls = []string{"net.ipv4.missing", "../ip_forward"}
+	p.Units = []string{"absent.service", "../SECRET-OUTSIDE"}
+	if err := os.WriteFile(inst, signProfile(t, p, k1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runVBin(t, eng, sid, []string{"host", "drift"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"listeners_live=missing=../tcp,127.0.0.1:9 extra=0.0.0.0:22,0.0.0.0:80",
+		"sysctls_live=missing=../ip_forward,net.ipv4.missing",
+		"units_live=missing=../SECRET-OUTSIDE,absent.service extra=nginx.service,ssh.service",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "SECRET-OUTSIDE\n") && strings.Contains(out, "[Service]") {
+		t.Fatal("drift followed a unit name out of the directory")
+	}
+
+	statusOut, err := runVBin(t, eng, sid, []string{"host", "status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(statusOut, "listeners_live=") {
+		t.Fatalf("status included live lists:\n%s", statusOut)
+	}
+
+	hostObserve.procNet = filepath.Join(root, "absent-net")
+	hostObserve.procSys = filepath.Join(root, "absent-sys")
+	hostObserve.dpkg = filepath.Join(root, "absent-dpkg")
+	hostObserve.apk = filepath.Join(root, "absent-apk")
+	hostObserve.units = []string{filepath.Join(root, "absent-units")}
+	out, err = runVBin(t, eng, sid, []string{"host", "drift"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"listeners_live=unset",
+		"packages_live=unset",
+		"sysctls_live=unset",
+		"units_live=unset",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in\n%s", want, out)
+		}
+	}
 }
