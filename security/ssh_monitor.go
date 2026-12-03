@@ -166,7 +166,7 @@ func subcommands(names ...string) map[string]bool {
 // (runs a command and reads secret paths as the listener), repo (reads the
 // listener's shared scratch root without elevation), plugin load
 // (Starlark that executes in the session process).
-// The listener is the only long-lived root process. The parent uid stays. Shells are refused. do is the one-shot credentialed verb.
+// The listener is the only long-lived root process. The parent uid stays. Shells are refused. do is the one-shot credentialed verb and requires a live os-root elevation.
 var sshListenerRuns = map[string]map[string]bool{
 	"elevate": nil, "why": nil, "??": nil, "agent": nil, "whoami": nil,
 	"do":       nil,

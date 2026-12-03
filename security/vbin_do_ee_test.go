@@ -27,6 +27,16 @@ func armDo(t *testing.T) {
 	}
 }
 
+func grantOSRoot(t *testing.T, sid string, ttl time.Duration) {
+	t.Helper()
+	sess := sys.GetSession(sid)
+	if sess == nil {
+		t.Fatal("missing session")
+	}
+	sess.SetOIDC(OIDCProviderAdmin, []string{RoleOSRoot})
+	sess.ActivateElevation(RoleOSRoot, "box office", time.Now().UTC().Add(ttl))
+}
+
 func TestDoHelpAndUsage(t *testing.T) {
 	_, ctx, _ := adminFix(t)
 	if err := (doBinary{}).Run(ctx, []string{"do", "--help"}); err != nil {
@@ -90,7 +100,9 @@ func TestDoEuidNotZeroDoesNotLookup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("euid is 0")
 	}
-	_, ctx, _ := adminFix(t)
+	doEuid = nil
+	_, ctx, sid := adminFix(t)
+	grantOSRoot(t, sid, time.Minute)
 	before := os.Geteuid()
 	lookup, ran := false, false
 	doLookup = func(name string) (doUser, error) { lookup = true; return doUser{}, nil }
@@ -105,7 +117,8 @@ func TestDoEuidNotZeroDoesNotLookup(t *testing.T) {
 }
 
 func TestDoAccountAndShell(t *testing.T) {
-	_, ctx, _ := adminFix(t)
+	_, ctx, sid := adminFix(t)
+	grantOSRoot(t, sid, time.Minute)
 	doEuid = func() int { return 0 }
 	ran := false
 	doRun = func(context.Context, []string, []string, *syscall.Credential) (string, int, error) {
@@ -133,6 +146,7 @@ func TestDoPolicyAndAuditDoNotExec(t *testing.T) {
 	_, _, sid := adminFix(t)
 	eng := denyEngine(t)
 	ctx := planeCtx(eng, sid)
+	grantOSRoot(t, sid, time.Minute)
 	armDo(t)
 	ran := false
 	doRun = func(context.Context, []string, []string, *syscall.Credential) (string, int, error) {
@@ -144,7 +158,8 @@ func TestDoPolicyAndAuditDoNotExec(t *testing.T) {
 		t.Fatal("runner called")
 	}
 	sys.UnregisterSession(sid)
-	eng, ctx, _ = adminFix(t)
+	eng, ctx, sid = adminFix(t)
+	grantOSRoot(t, sid, time.Minute)
 	armDo(t)
 	breakAudit(t, eng)
 	err := (doBinary{}).Run(ctx, doHappyArgs("alice", "id"))
@@ -155,6 +170,7 @@ func TestDoPolicyAndAuditDoNotExec(t *testing.T) {
 
 func TestDoExecutesChildOnce(t *testing.T) {
 	eng, ctx, sid := adminFix(t)
+	grantOSRoot(t, sid, time.Minute)
 	armDo(t)
 	t.Setenv("ADSSH_LEAK", "sekrit")
 	before := os.Geteuid()
@@ -175,7 +191,7 @@ func TestDoExecutesChildOnce(t *testing.T) {
 	if out != "uid=10\n" || len(gotArgv) != 1 || gotArgv[0] != "id" {
 		t.Fatalf("out %q argv %v", out, gotArgv)
 	}
-	if got.Uid != 10 || got.Gid != 20 || !got.NoSetGroups || os.Geteuid() != before {
+	if got.Uid != 10 || got.Gid != 20 || got.NoSetGroups || len(got.Groups) != 1 || got.Groups[0] != 20 || os.Geteuid() != before {
 		t.Fatalf("cred %+v euid %d", got, os.Geteuid())
 	}
 	for _, item := range gotEnv {
@@ -201,5 +217,64 @@ func TestDoExecutesChildOnce(t *testing.T) {
 	}
 	if len(eq) != 1 || eq[0] != "a=b" {
 		t.Fatalf("argv %v", eq)
+	}
+}
+
+func TestDoRefusesWithoutLiveOSRoot(t *testing.T) {
+	_, ctx, sid := adminFix(t)
+	euid, lookup, ran := false, false, false
+	doEuid = func() int { euid = true; return 0 }
+	doLookup = func(name string) (doUser, error) {
+		lookup = true
+		return doUser{Name: name, Uid: "10", Gid: "20", Home: "/home/" + name}, nil
+	}
+	doRun = func(context.Context, []string, []string, *syscall.Credential) (string, int, error) {
+		ran = true
+		return "", 0, nil
+	}
+	sess := sys.GetSession(sid)
+	refuse := func() {
+		t.Helper()
+		euid, lookup, ran = false, false, false
+		equalErr(t, (doBinary{}).Run(ctx, doHappyArgs("alice", "id")), "do: os-root elevation required")
+		if euid || lookup || ran {
+			t.Fatal("do ran without os-root")
+		}
+	}
+
+	refuse()
+
+	sess.SetOIDC(OIDCProviderAdmin, []string{RoleOSRoot})
+	sess.ActivateElevation(RoleOSRoot, "box", time.Now().UTC().Add(-time.Second))
+	refuse()
+
+	sess.ActivateElevation(RoleOSRoot, "box", time.Now().UTC())
+	refuse()
+
+	sess.SetOIDC(OIDCProviderAdmin, []string{RoleAdsshAdmin})
+	sess.ActivateElevation(RoleAdsshAdmin, "box", time.Now().UTC().Add(time.Minute))
+	refuse()
+
+	sess.SetOIDC(OIDCProviderLogin, []string{RoleOSRoot})
+	sess.ActivateElevation(RoleOSRoot, "box", time.Now().UTC().Add(time.Minute))
+	refuse()
+
+	sess.SetOIDC(OIDCProviderAdmin, []string{RoleGridOps})
+	sess.ActivateElevation(RoleOSRoot, "box", time.Now().UTC().Add(time.Minute))
+	refuse()
+
+	sess.SetOIDC(OIDCProviderAdmin, []string{RoleOSRoot})
+	sess.ActivateElevation(RoleOSRoot, "box", time.Now().UTC().Add(time.Minute))
+	if sess.DropElevation() == nil {
+		t.Fatal("elevation missing")
+	}
+	refuse()
+
+	grantOSRoot(t, sid, time.Minute)
+	if err := (doBinary{}).Run(ctx, doHappyArgs("alice", "id")); err != nil {
+		t.Fatal(err)
+	}
+	if !euid || !lookup || !ran {
+		t.Fatal("live os-root grant did not run")
 	}
 }

@@ -1,12 +1,18 @@
 //go:build ee
 
 // Threats: do is one shot on a child credential. The parent euid is never
-// changed and a shell argv is refused. An agent cannot run do. Quarantine
-// and recovery refuse it before a session lookup. The child argv is audited
-// and authorized before exec. A failed audit does not exec. A numeric name,
-// or a name containing '/', NUL, space, newline, or '=', is refused before
-// lookup and before the euid check.
-// Non-goals: do is not a root shell and does not Setuid the parent.
+// changed and a shell argv is refused. The child supplementary groups are
+// replaced with the target gid, so the listener's groups do not carry over.
+// A live os-root elevation from an admin-audience import is required before
+// lookup, audit, or exec. An expired elevation, a different role, a login
+// audience, or an eligible set without os-root fails closed and does not
+// exec. An agent cannot run do. Quarantine and recovery refuse it before a
+// session lookup. The child argv is audited and authorized before exec. A
+// failed audit does not exec. A numeric name, or a name containing '/', NUL,
+// space, newline, or '=', is refused before lookup and before the euid check.
+// Non-goals: do is not a root shell and does not Setuid the parent. The
+// elevation is necessary, not sufficient: policy still runs. A stolen
+// admin-audience token remains usable until it expires.
 
 package security
 
@@ -20,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/afterdarksys/adssh/internal/sys"
 )
 
 type doUser struct {
@@ -39,7 +47,9 @@ type doBinary struct{}
 
 func (doBinary) Name() string        { return "do" }
 func (doBinary) Description() string { return "One-shot credentialed command" }
-func (doBinary) Usage() string       { return "do: usage: do --user NAME --reason TEXT -- argv" }
+func (doBinary) Usage() string {
+	return "do: usage: do --user NAME --reason TEXT -- argv\n\nRequires a live os-root elevation from an admin-audience import. The listener uid does not change."
+}
 
 func (doBinary) Run(ctx context.Context, args []string) error {
 	if ctx == nil {
@@ -63,6 +73,9 @@ func (doBinary) Run(ctx context.Context, args []string) error {
 		return errors.New("do: agents cannot run do")
 	}
 	if err := refuseDoUserName(userName); err != nil {
+		return err
+	}
+	if err := requireDoElevation(sess); err != nil {
 		return err
 	}
 	euid := os.Geteuid
@@ -95,13 +108,16 @@ func (doBinary) Run(ctx context.Context, args []string) error {
 	if err := eng.AuthorizeCommand(argv, sid); err != nil {
 		return err
 	}
+	if err := requireDoElevation(sess); err != nil {
+		return err
+	}
 	run := doRun
 	if run == nil {
 		run = func(ctx context.Context, argv []string, env []string, cred *syscall.Credential) (string, int, error) {
 			return runLimited(ctx, argv, env, cred)
 		}
 	}
-	text, code, err := run(ctx, argv, doChildEnv(account), &syscall.Credential{Uid: uid, Gid: gid, NoSetGroups: true})
+	text, code, err := run(ctx, argv, doChildEnv(account), doCredential(uid, gid))
 	if err != nil {
 		return errors.New("do: unavailable")
 	}
@@ -165,6 +181,25 @@ func parseDo(args []string) (userName, reason string, argv []string, err error) 
 		}
 	}
 	return userName, reason, argv, nil
+}
+
+// requireDoElevation fails closed unless this session holds a live os-root
+// elevation and an admin-audience import that lists os-root. ActiveElevation
+// drops an elevation whose deadline has arrived.
+func requireDoElevation(sess *sys.Session) error {
+	provider, eligible := sess.OIDC()
+	elev := sess.ActiveElevation()
+	if provider != OIDCProviderAdmin || !containsRole(eligible, RoleOSRoot) || elev == nil || elev.Role != RoleOSRoot {
+		return errors.New("do: os-root elevation required")
+	}
+	return nil
+}
+
+// doCredential drops to uid and gid and replaces supplementary groups with
+// gid. NoSetGroups left false makes the runtime call setgroups, so the
+// listener's groups do not survive into the child.
+func doCredential(uid, gid uint32) *syscall.Credential {
+	return &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{gid}}
 }
 
 func refuseDoUserName(name string) error {
