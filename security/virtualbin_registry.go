@@ -139,7 +139,8 @@ type engineContextKeyType string
 
 const engineCtxKey engineContextKeyType = "securityEngine"
 
-func engineFromContext(ctx context.Context) *Engine {
+// EngineOrDefault returns the engine bound to ctx, or the default engine.
+func EngineOrDefault(ctx context.Context) *Engine {
 	if engine, ok := ctx.Value(engineCtxKey).(*Engine); ok && engine != nil {
 		return engine
 	}

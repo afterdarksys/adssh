@@ -54,7 +54,7 @@ func (unitBinary) Run(ctx context.Context, args []string) error {
 	if (inRecover(ctx) || quarantineActive()) && !unitObserveAllowed(action, name) {
 		return errors.New("unit: refused")
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	event := "UNIT " + action
 	if name != "" {
 		event += " " + name
@@ -229,20 +229,20 @@ func journalArgv(unitName string) []string {
 
 func journalFormat(text, pred string, fields []string) (string, error) {
 	var parsed bytes.Buffer
-	if err := structuredFrom(strings.NewReader(text), &parsed, "jsonl", ""); err != nil {
+	if err := StructuredFrom(strings.NewReader(text), &parsed, "jsonl", ""); err != nil {
 		return "", err
 	}
 	cur := parsed.String()
 	if pred != "" {
 		var where bytes.Buffer
-		if err := structuredWhere(strings.NewReader(cur), &where, pred); err != nil {
+		if err := StructuredWhere(strings.NewReader(cur), &where, pred); err != nil {
 			return "", err
 		}
 		cur = where.String()
 	}
 	if len(fields) > 0 {
 		var selected bytes.Buffer
-		if err := structuredSelect(strings.NewReader(cur), &selected, fields); err != nil {
+		if err := StructuredSelect(strings.NewReader(cur), &selected, fields); err != nil {
 			return "", err
 		}
 		cur = selected.String()

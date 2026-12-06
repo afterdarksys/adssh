@@ -226,7 +226,7 @@ func DeviceLogin(ctx context.Context, req DeviceLoginRequest) (DeviceLoginResult
 		zeroBytes(secret)
 		// Record the rename before it happens. If the audit write fails the
 		// session keeps its identity and the stored bearer is removed.
-		if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_DEVICE_LOGIN user=%s fingerprint=%s", req.Username, fingerprint)); err != nil {
+		if err := EngineOrDefault(ctx).LogEvent(fmt.Sprintf("IDENTITY_DEVICE_LOGIN user=%s fingerprint=%s", req.Username, fingerprint)); err != nil {
 			_ = os.Remove(tokenPath)
 			return DeviceLoginResult{}, deviceErr("audit_failed")
 		}

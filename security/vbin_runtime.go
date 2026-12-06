@@ -26,41 +26,56 @@ type governedCommand struct {
 	Preauthorized bool
 }
 
-type commandResult struct {
+type CommandResult struct {
 	ExitCode int
 	Stdout   []byte
 	Stderr   []byte
 }
 
-type governedExecutor func(context.Context, governedCommand) (commandResult, error)
+// GovernedRequest is a child command for RunGoverned. It cannot skip the
+// policy gate or replace the executor.
+type GovernedRequest struct {
+	Args  []string
+	Dir   string
+	Stdin io.Reader
+}
 
-func (e *Engine) runGovernedCommand(ctx context.Context, sessionID string, command governedCommand, executor governedExecutor) (commandResult, error) {
+// RunGoverned runs a child command through the same policy gate as a typed
+// command, then dispatches it to a virtual binary or the host. The gate does
+// not read values from ctx; ctx bounds the child once it runs.
+func (e *Engine) RunGoverned(ctx context.Context, sessionID string, req GovernedRequest) (CommandResult, error) {
+	return e.runGovernedCommand(ctx, sessionID, governedCommand{Args: req.Args, Dir: req.Dir, Stdin: req.Stdin}, nil)
+}
+
+type governedExecutor func(context.Context, governedCommand) (CommandResult, error)
+
+func (e *Engine) runGovernedCommand(ctx context.Context, sessionID string, command governedCommand, executor governedExecutor) (CommandResult, error) {
 	if len(command.Args) == 0 || command.Args[0] == "" {
-		return commandResult{}, fmt.Errorf("adssh: child command is empty")
+		return CommandResult{}, fmt.Errorf("adssh: child command is empty")
 	}
 	if err := refuseTypedInternal(command.Args); err != nil {
-		return commandResult{}, err
+		return CommandResult{}, err
 	}
 	if !command.Preauthorized {
 		if err := e.gateCommandWithExtra(e.restricted, command.Args, sessionID, PolicyContextExtra{
 			Lease: command.Lease,
 			Agent: command.Agent,
 		}); err != nil {
-			return commandResult{}, err
+			return CommandResult{}, err
 		}
 	}
 	if vb, ok := e.Lookup(command.Args[0]); ok {
-		return commandResult{}, e.DispatchVBin(ctx, vb, command.Args)
+		return CommandResult{}, e.DispatchVBin(ctx, vb, command.Args)
 	}
 	if executor == nil {
-		executor = func(ctx context.Context, command governedCommand) (commandResult, error) {
+		executor = func(ctx context.Context, command governedCommand) (CommandResult, error) {
 			return executeExternalCommand(ctx, sessionID, command)
 		}
 	}
 	return executor(ctx, command)
 }
 
-func executeExternalCommand(ctx context.Context, sessionID string, command governedCommand) (commandResult, error) {
+func executeExternalCommand(ctx context.Context, sessionID string, command governedCommand) (CommandResult, error) {
 	cmd := exec.CommandContext(ctx, command.Args[0], command.Args[1:]...)
 	cmd.Dir = command.Dir
 	cmd.Stdin = command.Stdin
@@ -71,7 +86,7 @@ func executeExternalCommand(ctx context.Context, sessionID string, command gover
 	}
 	cmd.Env = overlayEnvironment(base, command.Env, command.UnsetEnv)
 	if err := sys.PrepareChild(cmd, sys.GetSession(sessionID)); err != nil {
-		return commandResult{}, err
+		return CommandResult{}, err
 	}
 
 	limit := command.MaxOutput
@@ -83,7 +98,7 @@ func executeExternalCommand(ctx context.Context, sessionID string, command gover
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()
-	result := commandResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	result := CommandResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}

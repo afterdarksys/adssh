@@ -519,6 +519,26 @@ func (e *Engine) VerifyChain(path string) (ok bool, badSeq int64, err error) {
 	return true, -1, nil
 }
 
+// ChainPath returns the ledger this engine writes. ok is false when the chain
+// is not configured. It never returns the chain key.
+func (e *Engine) ChainPath() (path string, ok bool) {
+	if e == nil {
+		return "", false
+	}
+	e.chainMu.Lock()
+	defer e.chainMu.Unlock()
+	if e.chainPath == "" || len(e.chainKey) != 32 {
+		return "", false
+	}
+	return e.chainPath, true
+}
+
+// ReadLedgerEntries reads the ledger at path and verifies every link with
+// this engine's chain key. A link that does not verify fails the read.
+func (e *Engine) ReadLedgerEntries(path string, maxBytes int64) ([]ChainEntry, error) {
+	return e.readLedgerEntries(path, maxBytes)
+}
+
 // readLedgerEntries returns every ledger entry after checking each HMAC.
 // A symlink, a non-regular file, or a file larger than maxBytes is refused
 // before any entry is returned. A broken link returns no entries.

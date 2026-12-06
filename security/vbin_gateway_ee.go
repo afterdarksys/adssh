@@ -153,7 +153,7 @@ func gatewayStart(ctx context.Context, hc interp.HandlerContext, args []string) 
 	if err := validateGatewayAddress("listen", listenAddr); err != nil {
 		return err
 	}
-	engine := engineFromContext(ctx)
+	engine := EngineOrDefault(ctx)
 	sessionID := SessionIDFromContext(ctx)
 	if err := validateGatewayListen(listenAddr, listenAny, gatewayCallerIsAdmin(engine, sessionID)); err != nil {
 		return err
@@ -261,7 +261,7 @@ func gatewayList(hc interp.HandlerContext, owner string) error {
 // refused unless the caller holds adssh-admin; the refusal does not say
 // whether the id exists.
 func gatewayStop(ctx context.Context, hc interp.HandlerContext, id string) error {
-	engine := engineFromContext(ctx)
+	engine := EngineOrDefault(ctx)
 	caller := SessionIDFromContext(ctx)
 	admin := gatewayCallerIsAdmin(engine, caller)
 	gatewayMu.RLock()

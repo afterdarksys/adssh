@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,9 +19,9 @@ authz := {"allow": false, "deny_reason": "blocked by test"}
 		t.Fatal(err)
 	}
 	called := false
-	executor := func(context.Context, governedCommand) (commandResult, error) {
+	executor := func(context.Context, governedCommand) (CommandResult, error) {
 		called = true
-		return commandResult{}, nil
+		return CommandResult{}, nil
 	}
 
 	_, err = eng.runGovernedCommand(context.Background(), "", governedCommand{Args: []string{"dangerous"}}, executor)
@@ -82,5 +83,45 @@ func TestGovernedCommandBoundsCapturedOutput(t *testing.T) {
 	}
 	if string(result.Stdout) != "abc" {
 		t.Fatalf("bounded stdout = %q, want abc", result.Stdout)
+	}
+}
+
+// RunGoverned is the exported path for packages outside security. It must
+// refuse a denied command and an empty command before anything runs.
+func TestRunGovernedFailsClosed(t *testing.T) {
+	eng, err := NewEngine(EngineConfig{PolicySource: []byte(`
+package adssh
+authz := {"allow": false, "deny_reason": "blocked by test"}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := t.TempDir() + "/ran"
+	_, err = eng.RunGoverned(context.Background(), "", GovernedRequest{Args: []string{"touch", marker}})
+	if err == nil || !strings.Contains(err.Error(), "blocked by test") {
+		t.Fatalf("expected policy denial, got %v", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("denied command ran")
+	}
+	if _, err := eng.RunGoverned(context.Background(), "", GovernedRequest{}); err == nil {
+		t.Fatal("empty command was accepted")
+	}
+}
+
+// Two extension keys never share state, even with the same name.
+func TestExtensionKeysDoNotCollide(t *testing.T) {
+	eng, err := NewEngine(EngineConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := NewExtensionKey("same"), NewExtensionKey("same")
+	va := eng.Extension(a, func() any { return new(int) })
+	vb := eng.Extension(b, func() any { return new(int) })
+	if va == vb {
+		t.Fatal("distinct keys returned the same state")
+	}
+	if eng.Extension(a, func() any { t.Fatal("create ran twice"); return nil }) != va {
+		t.Fatal("same key returned different state")
 	}
 }

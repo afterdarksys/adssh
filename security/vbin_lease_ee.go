@@ -118,7 +118,7 @@ func (leaseBinary) Run(ctx context.Context, args []string) error {
 		Command:     commandArgs,
 		Delivery:    via,
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	sessionID := SessionIDFromContext(ctx)
 	// Every lease event is written before the step it records. A failed audit
 	// write stops the lease before the secret is read or the child runs.

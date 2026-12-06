@@ -71,7 +71,7 @@ func (mirrorBinary) Run(ctx context.Context, args []string) error {
 			return err
 		}
 		sessionID := SessionIDFromContext(ctx)
-		if err := engineFromContext(ctx).shareMirror(sessionID, grantee, duration, console); err != nil {
+		if err := EngineOrDefault(ctx).shareMirror(sessionID, grantee, duration, console); err != nil {
 			return err
 		}
 		fmt.Fprintf(hc.Stdout, "Shared session %s with %s (%s) for %s\n", sessionID, grantee, mirrorMode(console), duration)
@@ -85,7 +85,7 @@ func (mirrorBinary) Run(ctx context.Context, args []string) error {
 		default:
 			return fmt.Errorf("mirror: usage: mirror unshare [--with <user>]")
 		}
-		n, err := engineFromContext(ctx).unshareMirror(SessionIDFromContext(ctx), grantee)
+		n, err := EngineOrDefault(ctx).unshareMirror(SessionIDFromContext(ctx), grantee)
 		if err != nil {
 			return err
 		}
@@ -105,7 +105,7 @@ func (mirrorBinary) Run(ctx context.Context, args []string) error {
 
 	switch command {
 	case "kill":
-		if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("MIRROR_KILL: session=%s", targetID)); err != nil {
+		if err := EngineOrDefault(ctx).LogEvent(fmt.Sprintf("MIRROR_KILL: session=%s", targetID)); err != nil {
 			return fmt.Errorf("mirror: kill not recorded, session left running: %w", err)
 		}
 		session.Terminate()
@@ -113,7 +113,7 @@ func (mirrorBinary) Run(ctx context.Context, args []string) error {
 		return nil
 
 	case "view", "console":
-		return engineFromContext(ctx).mirrorAttach(ctx, SessionIDFromContext(ctx), targetID, command == "console", hc.Stdout, hc.Stdin)
+		return EngineOrDefault(ctx).mirrorAttach(ctx, SessionIDFromContext(ctx), targetID, command == "console", hc.Stdout, hc.Stdin)
 
 	default:
 		return fmt.Errorf("mirror: unknown command: %s", command)

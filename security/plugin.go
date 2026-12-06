@@ -884,6 +884,8 @@ func commitPlugins(g starlark.StringDict, snap *sessionSnap, mods []loadedModule
 	return nil
 }
 
+func init() { Register(pluginBinary{}) }
+
 type pluginBinary struct{}
 
 func (pluginBinary) Name() string { return "plugin" }

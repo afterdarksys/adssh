@@ -177,7 +177,7 @@ func hostCommit(ctx context.Context, sid, file string) error {
 	if needsTwo(installed, p, exists) && len(kids) < 2 {
 		return errProfileWiden
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	if err := eng.AuthorizeCommand([]string{"host", "commit", file}, sid); err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func commitNarrow(ctx context.Context, sid, file string, raw []byte, overlay, in
 	if !narrowOf(overlay, installed) {
 		return errProfileWiden
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	if err := eng.AuthorizeCommand([]string{"host", "commit", file}, sid); err != nil {
 		return err
 	}
@@ -242,7 +242,7 @@ func hostDrift(ctx context.Context, sid, sub string) error {
 	if err != nil {
 		return err
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	if err := eng.AuthorizeCommand([]string{"host", sub}, sid); err != nil {
 		return err
 	}
@@ -637,7 +637,7 @@ func hostVerify(ctx context.Context, sid string) error {
 	if err := checkHostID(p.Host, false); err != nil {
 		return err
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	if err := eng.AuthorizeCommand([]string{"host", "verify"}, sid); err != nil {
 		return err
 	}
@@ -673,7 +673,7 @@ func hostRollback(ctx context.Context, sid string) error {
 	if err := checkHostID(p.Host, true); err != nil {
 		return err
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	if err := eng.AuthorizeCommand([]string{"host", "rollback"}, sid); err != nil {
 		return err
 	}

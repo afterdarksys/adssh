@@ -92,14 +92,14 @@ func envTruthy(v string) bool {
 	}
 }
 
-// adminPlaneBlocked is installed with the enterprise gate. mutationBlocked
+// adminPlaneBlocked is installed with the enterprise gate. MutationBlocked
 // is true only when both the gate and this predicate are set, so a core
 // build never refuses package.
 var adminPlaneBlocked func(ctx context.Context) bool
 
-// mutationBlocked reports whether the admin plane refuses a mutating verb
+// MutationBlocked reports whether the admin plane refuses a mutating verb
 // such as package. A core build has no gate, so this is false.
-func mutationBlocked(ctx context.Context) bool {
+func MutationBlocked(ctx context.Context) bool {
 	adminPlaneMu.Lock()
 	gate := adminPlaneGate
 	blocked := adminPlaneBlocked

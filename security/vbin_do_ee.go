@@ -100,7 +100,7 @@ func (doBinary) Run(ctx context.Context, args []string) error {
 	if err := refuseDoShell(argv[0]); err != nil {
 		return err
 	}
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	event := fmt.Sprintf("DO user=%s reason=%s argv=%s", account.Name, reason, strings.Join(argv, " "))
 	if err := eng.LogEvent(event); err != nil {
 		return fmt.Errorf("adssh: audit log failed: %w", err)

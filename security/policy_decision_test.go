@@ -159,7 +159,7 @@ func TestPolicyDecisionExplainSurfacesRuleAndEntitlement(t *testing.T) {
 		t.Fatalf("needed entitlements = %v", explanation.NeededEntitlements)
 	}
 	var printed strings.Builder
-	printCommandExplanation(&printed, explanation)
+	PrintCommandExplanation(&printed, explanation)
 	for _, want := range []string{"rule", "k8s_write", "required_entitlement", "k8s-write"} {
 		if !strings.Contains(printed.String(), want) {
 			t.Fatalf("printed explanation missing %q:\n%s", want, printed.String())

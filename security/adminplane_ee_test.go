@@ -284,11 +284,15 @@ func TestQuarantineFileENOTDIR(t *testing.T) {
 	equalErr(t, eng.AuthorizeCommand([]string{"id"}, sid), "admin plane: quarantine")
 }
 
-func TestPackageRefusedInRecoverAndQuarantine(t *testing.T) {
+func TestMutationBlockedInRecoverAndQuarantine(t *testing.T) {
 	_, ctx, _ := adminFix(t)
-	equalErr(t, packageBinary{}.Run(WithRecover(ctx), []string{"package", "list"}), "package: refused")
+	if !MutationBlocked(WithRecover(ctx)) {
+		t.Fatal("recover did not block package")
+	}
 	t.Setenv("ADSSH_QUARANTINE", "1")
-	equalErr(t, packageBinary{}.Run(context.Background(), []string{"package", "list"}), "package: refused")
+	if !MutationBlocked(context.Background()) {
+		t.Fatal("quarantine did not block package")
+	}
 }
 
 func TestRecoverGateDoesNotSeeAuthorizeCommand(t *testing.T) {

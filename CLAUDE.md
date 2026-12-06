@@ -70,9 +70,13 @@ change-management ticket check then four-eyes dual approval in the enterprise bu
 `mirror`, `cmdgen`, `package`, `proc`, `grant`, `darkscan`, `memforensics`, ...) that run in-process
 instead of shelling out. Each implements the `security.VirtualBinary` interface (`Name`,
 `Description`, `Usage`, `Run`) and self-registers via `security.Register` from an `init()`; the
-registry is package-global in `security/` (`vbin_*.go` files; the grid vbins live in `internal/grid` and
-self-register from their own package, which the enterprise build blank-imports from `main_grid_ee.go`, `cmd/adssh-mcp/grid_ee.go` and `engine/grid_ee.go`), with
-`internal/sysmgmt/` and `internal/starlarkext/` supplying some of the underlying implementations (e.g. `/proc` access, package management, container
+registry is package-global in `security/`. Tool vbins live in `security/vbin/` (package `vbin`) and use only the
+exported `security` API; `main_vbin.go`, `cmd/adssh-mcp/vbin.go` and `engine/vbin.go` blank-import it, and
+`TestToolVBinsRegistered` fails if that import is dropped. Vbins that are part of the enforcement core (admin plane,
+approvals, elevation, leases, evidence, `audit`, `whoami`) stay in `security/vbin_*.go` because they need unexported engine
+state. The grid vbins live in `internal/grid` and
+self-register from their own package, which the enterprise build blank-imports from `main_grid_ee.go`, `cmd/adssh-mcp/grid_ee.go` and `engine/grid_ee.go`. Some vbins use
+`internal/sysmgmt/` and `internal/starlarkext/` for underlying implementations (e.g. `/proc` access, package management, container
 exec). See `docs/VBIN-SPEC.md` for the contract new virtual binaries must follow.
 
 **Starlark standard library (`internal/starlarkext/`).** `SetupExtensions` is the single place that assembles

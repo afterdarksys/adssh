@@ -255,7 +255,7 @@ func identityOIDCImport(ctx context.Context, args []string) error {
 	// string, or redaction would hide it and the chain check would be weaker.
 	// The audit line is written before the identity changes; a failed write
 	// leaves the session as it was.
-	if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_OIDC_IMPORT: session=%s user=%s issuer=%s provider=%s fingerprint=%s groups=%s eligible=%s",
+	if err := EngineOrDefault(ctx).LogEvent(fmt.Sprintf("IDENTITY_OIDC_IMPORT: session=%s user=%s issuer=%s provider=%s fingerprint=%s groups=%s eligible=%s",
 		session.ID, user, stringClaim(claims, "iss"), opts.Provider, fingerprintSecret(opts.Token), strings.Join(principals, ","), strings.Join(eligible, ","))); err != nil {
 		return fmt.Errorf("identity oidc import: audit write failed")
 	}
@@ -587,7 +587,7 @@ func identitySSHCAInit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CA_INIT: path=%s", out)); err != nil {
+	if err := EngineOrDefault(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CA_INIT: path=%s", out)); err != nil {
 		return fmt.Errorf("identity ssh-ca init: audit: %w", err)
 	}
 	if err := os.WriteFile(out, key.PrivatePEM, 0o600); err != nil {
@@ -651,7 +651,7 @@ func identitySSHCAIssue(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := engineFromContext(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CERT_ISSUE: out=%s user=%s principals=%s ttl=%s",
+	if err := EngineOrDefault(ctx).LogEvent(fmt.Sprintf("IDENTITY_SSH_CERT_ISSUE: out=%s user=%s principals=%s ttl=%s",
 		opts.OutPath, verified, strings.Join(opts.Principals, ","), opts.TTL)); err != nil {
 		return fmt.Errorf("identity ssh-ca issue: audit: %w", err)
 	}

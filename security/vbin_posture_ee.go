@@ -153,7 +153,7 @@ func postureProbe(ctx context.Context) (string, bool) {
 }
 
 func postureChainSeq(ctx context.Context) int64 {
-	path, key, ok := engineFromContext(ctx).chainMaterial()
+	path, key, ok := EngineOrDefault(ctx).chainMaterial()
 	if !ok {
 		return 0
 	}

@@ -125,7 +125,7 @@ func adminApprovals(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	pending, err := engineFromContext(ctx).ListApprovalsPublic()
+	pending, err := EngineOrDefault(ctx).ListApprovalsPublic()
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func adminExplain(ctx context.Context, args []string) error {
 	if len(command) == 0 {
 		return fmt.Errorf("admin explain: usage: admin explain [--json] -- command [args...]")
 	}
-	explanation, err := engineFromContext(ctx).ExplainCommand(SessionIDFromContext(ctx), command)
+	explanation, err := EngineOrDefault(ctx).ExplainCommand(SessionIDFromContext(ctx), command)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func adminExplain(ctx context.Context, args []string) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(explanation)
 	}
-	printCommandExplanation(hc.Stdout, explanation)
+	PrintCommandExplanation(hc.Stdout, explanation)
 	return nil
 }
 
@@ -211,7 +211,7 @@ func adminEvidence(ctx context.Context, args []string) error {
 		i++
 		*target = args[i]
 	}
-	return (evidenceBinary{}).write(ctx, engineFromContext(ctx), filter, outputPath)
+	return (evidenceBinary{}).write(ctx, EngineOrDefault(ctx), filter, outputPath)
 }
 
 func adminServe(ctx context.Context, args []string) error {
@@ -267,7 +267,7 @@ func adminServe(ctx context.Context, args []string) error {
 	if listener.Addr().Network() == "unix" {
 		actual = "unix:" + actual
 	}
-	engine := engineFromContext(ctx)
+	engine := EngineOrDefault(ctx)
 	if err := engine.LogEvent(fmt.Sprintf("ADMIN_HTTP_START: listen=%s legacy=%t keys=%s",
 		actual, apiKey != "", emptyDash(adminKeyFingerprints(keys)))); err != nil {
 		return fmt.Errorf("admin serve: audit: %w", err)

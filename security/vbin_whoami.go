@@ -207,7 +207,7 @@ func (whoamiBinary) Run(ctx context.Context, args []string) error {
 			return fmt.Errorf("whoami: unknown argument %q; usage: %s", arg, whoamiBinary{}.Usage())
 		}
 	}
-	report, err := engineFromContext(ctx).Whoami(SessionIDFromContext(ctx), caps)
+	report, err := EngineOrDefault(ctx).Whoami(SessionIDFromContext(ctx), caps)
 	if err != nil {
 		return err
 	}

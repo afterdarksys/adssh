@@ -3,6 +3,7 @@ package security
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -79,4 +80,36 @@ func equalErr(t *testing.T, err error, want string) {
 		}
 		t.Fatalf("got %q want %q", got, want)
 	}
+}
+
+// runbookTestError carries stderr text from runVBin as an error.
+type runbookTestError struct{ message string }
+
+func (e *runbookTestError) Error() string { return e.message }
+
+// keysCtx returns a shell handler context that writes stdout to the buffer.
+func keysCtx(t *testing.T, stdout *bytes.Buffer) context.Context {
+	t.Helper()
+	var hctx context.Context
+	runner, err := interp.New(
+		interp.StdIO(nil, stdout, io.Discard),
+		interp.ExecHandler(func(ctx context.Context, _ []string) error {
+			hctx = ctx
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader("capture"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Run(context.Background(), file); err != nil {
+		t.Fatal(err)
+	}
+	if hctx == nil {
+		t.Fatal("no handler context")
+	}
+	return hctx
 }

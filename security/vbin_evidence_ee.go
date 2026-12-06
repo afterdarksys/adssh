@@ -259,7 +259,7 @@ func (evidenceBinary) Run(ctx context.Context, args []string) error {
 		i++
 		*target = args[i]
 	}
-	return (evidenceBinary{}).write(ctx, engineFromContext(ctx), filter, outputPath)
+	return (evidenceBinary{}).write(ctx, EngineOrDefault(ctx), filter, outputPath)
 }
 
 func (evidenceBinary) write(ctx context.Context, engine *Engine, filter EvidenceFilter, outputPath string) error {

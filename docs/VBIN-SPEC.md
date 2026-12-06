@@ -50,7 +50,7 @@ type VirtualBinary interface {
 
 ## Registration
 
-A VBIN registers itself by calling `security.Register` inside a package-level `init()` function. This guarantees the VBIN is available as soon as the package is imported. A VBIN package outside `security/` (for example `internal/grid`) is linked only when each binary imports it; `main.go` and `cmd/adssh-mcp` blank-import `internal/grid`.
+A VBIN registers itself by calling `security.Register` inside a package-level `init()` function. This guarantees the VBIN is available as soon as the package is imported. A VBIN package outside `security/` is linked only when each binary imports it. `security/vbin` holds the tool VBINs; `main_vbin.go`, `cmd/adssh-mcp/vbin.go`, and `engine/vbin.go` blank-import it, and a `TestToolVBinsRegistered` test in each package fails when that import is dropped. `internal/grid` is imported the same way from the `*_grid_ee.go` files.
 
 ```go
 func init() {
@@ -213,10 +213,10 @@ The default expectation is Portable. Use a lower tier only when the command's pu
 | `http` | `security/virtualbin.go` | Simple HTTP GET client — fetches a URL and writes the response body to stdout |
 | `darkscan` | `security/virtualbin.go` | Simulated malware-scanner demo — does not upload or scan files and returns no verdict |
 | `memforensics` | `security/virtualbin.go` | Simulated memory-forensics demo — does not attach to or inspect processes |
-| `vbins` | `security/vbin_vbins.go` | Discovery — lists all registered VBINs with their descriptions |
-| `help` | `security/vbin_help.go` | Shell help system |
-| `history` | `security/vbin_history.go` | Interactive command history |
-| `fc` | `security/vbin_history.go` | History listing/editing command |
+| `vbins` | `security/vbin/vbin_vbins.go` | Discovery — lists all registered VBINs with their descriptions |
+| `help` | `security/vbin/vbin_help.go` | Shell help system |
+| `history` | `security/vbin/vbin_history.go` | Interactive command history |
+| `fc` | `security/vbin/vbin_history.go` | History listing/editing command |
 | `audit` | `security/vbin_audit.go` | Audit-chain inspection and export |
 | `mirror` | `security/mirror.go` | Session metadata, mirroring, console access, and audited termination |
 | `admin` | `security/vbin_admin.go`, `security/admin_http.go` | Governed local and HTTP admin API for sessions, gateways, approvals, explanations, and evidence |
@@ -228,25 +228,31 @@ The default expectation is Portable. Use a lower tier only when the command's pu
 | `proxy` | `security/vbin_proxy_ee.go` | Enterprise per-user SSH/TCP destinations; administrator-owned grants, pinned addresses and SSH host keys. See `docs/proxy.md`. |
 | `4eyes` | `security/vbin_foureyes.go` | Four-eyes approval workflow |
 | `cm` | `security/vbin_cm.go` | Change-management workflow |
-| `pick` | `security/vbin_pick.go` | Charm-powered fuzzy selector for arguments, stdin lines, and JSON choices |
-| `nav` | `security/vbin_nav.go` | Three-column file navigator with parent/current/preview panes |
-| `from`, `where`, `select`, `to` | `security/vbin_structured.go` | JSONL structured pipeline with JSON, YAML, CSV, and struct-shaped JSON adapters |
-| `why` | `security/vbin_why.go` | Side-effect-free explanation of every governance stage |
-| `??` | `security/vbin_denial.go` | Last-denial explanation for the current session |
-| `runbook` | `security/vbin_runbook.go` | Typed Starlark procedures whose argv-only steps are independently governed |
-| `par` | `security/vbin_par.go` | Bounded worker pool with deterministic output and per-child governance |
+| `pick` | `security/vbin/vbin_pick.go` | Charm-powered fuzzy selector for arguments, stdin lines, and JSON choices |
+| `nav` | `security/vbin/vbin_nav.go` | Three-column file navigator with parent/current/preview panes |
+| `from`, `where`, `select`, `to` | `security/vbin/vbin_structured.go`, `security/structured.go` | JSONL structured pipeline with JSON, YAML, CSV, and struct-shaped JSON adapters |
+| `why` | `security/vbin/vbin_why.go` | Side-effect-free explanation of every governance stage |
+| `??` | `security/vbin/vbin_denial.go` | Last-denial explanation for the current session |
+| `runbook` | `security/vbin/vbin_runbook.go` | Typed Starlark procedures whose argv-only steps are independently governed |
+| `par` | `security/vbin/vbin_par.go` | Bounded worker pool with deterministic output and per-child governance |
 | `evidence` | `security/vbin_evidence.go` | Full-chain-verified, filtered audit evidence bundles |
 | `lease` | `security/vbin_lease.go` | TTL-bounded command environment secrets with output redaction |
-| `stty` | `security/vbin_stty.go` | Terminal mode controls |
-| `filter` | `security/vbin_filter.go` | Bounded regular-file line matching with `-r` regex or `-s` literal string |
-| `watch` | `security/vbin_watch.go` | Session-local SHA-256 baselines and timestamped observations; not Unix periodic `watch` |
-| `proc` | `security/vbin_proc.go` | Linux `/proc` filesystem accessor — `proc get|set <path> [value]` |
-| `package` | `security/vbin_package.go` | Cross-distro package manager wrapper — `package install|remove|update|list <pkg>` |
+| `stty` | `security/vbin/vbin_stty.go` | Terminal mode controls |
+| `filter` | `security/vbin/vbin_filter.go` | Bounded regular-file line matching with `-r` regex or `-s` literal string |
+| `watch` | `security/vbin/vbin_watch.go` | Session-local SHA-256 baselines and timestamped observations; not Unix periodic `watch` |
+| `proc` | `security/vbin/vbin_proc.go` | Linux `/proc` filesystem accessor — `proc get|set <path> [value]` |
+| `package` | `security/vbin/vbin_package.go` | Cross-distro package manager wrapper — `package install|remove|update|list <pkg>` |
+| `guard` | `security/vbin/vbin_guard.go` | Show and manage the SSH listener ban table |
+| `image`, `pcap`, `log`, `timeline` | `security/vbin/vbin_image.go`, `vbin_pcap.go`, `vbin_log.go`, `vbin_timeline.go` | Offline reads of disk images, pcap flows, sshd/sudo logs, and the verified audit ledger |
+| `keys` | `security/vbin/vbin_keys.go` | Create an Ed25519 SSH login key and register it in `authorized_keys` |
+| `userland` | `security/vbin/vbin_userland.go` | Run bundled u-root commands through a local per-user daemon |
 | `grid`, `flight`, `agent`, `worktree`, `repo` | `internal/grid/vbin.go`, `internal/grid/grid.go` | sah-grid membership on a loopback TLS listener, supervised agent flights, and scratch worktrees; the policy gate is injected (`grid.SetGate`) |
 
 ### Governed child execution
 
 `runbook`, `par`, and `lease` use the shared runtime in `security/vbin_runtime.go`.
+`runbook` and `par` live in `security/vbin` and reach it through
+`(*security.Engine).RunGoverned`, which always applies the gate.
 Each child argv is passed through the same Rego, entitlement, change-management,
 four-eyes, restricted-mode, and audit gate used by an ordinary shell command.
 The runtime does not construct `/bin/sh -c` strings. Output capture is bounded;
@@ -335,18 +341,20 @@ which commands may receive a lease.
 
 ## Adding a New VBIN
 
-1. **Choose a file.** Place the implementation in `security/` for security-oriented tools or create a new package (e.g. `sysmgmt/`) for domain-specific tools.
+1. **Choose a file.** Put a tool VBIN in `security/vbin/` (package `vbin`). It uses only the exported `security` API. Keep a VBIN in `security/` only when it is part of the enforcement core (the admin plane, approvals, elevation, leases, evidence) and needs unexported engine state. A domain-specific group can get its own package, as `internal/grid` does.
 
 2. **Implement the interface.**
 
 ```go
-package security
+package vbin
 
 import (
     "context"
     "fmt"
 
     "mvdan.cc/sh/v3/interp"
+
+    "github.com/afterdarksys/adssh/security"
 )
 
 type myToolBinary struct{}
@@ -364,13 +372,13 @@ func (myToolBinary) Run(ctx context.Context, args []string) error {
     return nil
 }
 
-func init() { Register(myToolBinary{}) }
+func init() { security.Register(myToolBinary{}) }
 ```
 
-3. **Import the package in `main.go`** (if it is a new package) using a blank import so `init()` runs:
+3. **Add the name to `TestEveryToolVBinRegistered`** in `security/vbin/registry_test.go`. A new package also needs a blank import in `main_vbin.go`, `cmd/adssh-mcp/vbin.go`, and `engine/vbin.go` so `init()` runs:
 
 ```go
-import _ "adssh/sysmgmt"
+import _ "github.com/afterdarksys/adssh/security/vbin"
 ```
 
 4. **Build and verify.**

@@ -122,9 +122,36 @@ type Engine struct {
 	identities map[string]sessionIdentity
 
 	// ext holds per-engine feature state created on first use (see extension),
-	// including file watches and enterprise-only features.
-	extMu sync.Mutex
-	ext   map[string]any
+	// such as enterprise-only features. toolExt holds state for packages
+	// outside security (see Extension).
+	extMu   sync.Mutex
+	ext     map[string]any
+	toolExt map[*ExtensionKey]any
+}
+
+// ExtensionKey names per-engine state owned by a package outside security.
+// Keys compare by pointer, so two packages cannot collide, and none can
+// reach the state security keeps under its own keys.
+type ExtensionKey struct{ name string }
+
+// NewExtensionKey returns a key for Extension. Create it once, in a
+// package-level var. name is for debugging only.
+func NewExtensionKey(name string) *ExtensionKey { return &ExtensionKey{name: name} }
+
+// Extension returns the per-engine value stored under key, creating it with
+// create on first use.
+func (e *Engine) Extension(key *ExtensionKey, create func() any) any {
+	e.extMu.Lock()
+	defer e.extMu.Unlock()
+	if v, ok := e.toolExt[key]; ok {
+		return v
+	}
+	if e.toolExt == nil {
+		e.toolExt = map[*ExtensionKey]any{}
+	}
+	v := create()
+	e.toolExt[key] = v
+	return v
 }
 
 // extension returns the per-engine value stored under key, creating it with

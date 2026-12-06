@@ -75,7 +75,7 @@ func cmSet(ctx context.Context, hc interp.HandlerContext, args []string) error {
 		return fmt.Errorf("cm: ticket %s is not valid for use (state: %s)", ticket.ID, ticket.State)
 	}
 
-	engineFromContext(ctx).SetActiveCMTicketForSession(SessionIDFromContext(ctx), ticket, id)
+	EngineOrDefault(ctx).SetActiveCMTicketForSession(SessionIDFromContext(ctx), ticket, id)
 
 	stateColour := ansiGreen
 	stateSymbol := "✓"
@@ -121,7 +121,7 @@ func cmCheck(ctx context.Context, hc interp.HandlerContext, args []string) error
 		}
 	} else {
 		var activeID string
-		ticket, activeID = engineFromContext(ctx).GetActiveCMTicketForSession(SessionIDFromContext(ctx))
+		ticket, activeID = EngineOrDefault(ctx).GetActiveCMTicketForSession(SessionIDFromContext(ctx))
 		if ticket == nil {
 			fmt.Fprintf(hc.Stdout, "%s⚠%s No active change ticket set.\n", ansiYellow, ansiReset)
 			fmt.Fprintln(hc.Stdout, "Run: cm set <ticket-id>")
@@ -161,8 +161,8 @@ func cmCheck(ctx context.Context, hc interp.HandlerContext, args []string) error
 // cmClear removes the active CM ticket from the session.
 func cmClear(ctx context.Context, hc interp.HandlerContext) error {
 	sessionID := SessionIDFromContext(ctx)
-	_, id := engineFromContext(ctx).GetActiveCMTicketForSession(sessionID)
-	engineFromContext(ctx).ClearActiveCMTicketForSession(sessionID)
+	_, id := EngineOrDefault(ctx).GetActiveCMTicketForSession(sessionID)
+	EngineOrDefault(ctx).ClearActiveCMTicketForSession(sessionID)
 	if id != "" {
 		fmt.Fprintf(hc.Stdout, "%s✓%s Cleared active ticket %s\n", ansiGreen, ansiReset, id)
 	} else {
@@ -173,7 +173,7 @@ func cmClear(ctx context.Context, hc interp.HandlerContext) error {
 
 // cmStatus prints the currently active ticket, or "no ticket set".
 func cmStatus(ctx context.Context, hc interp.HandlerContext) error {
-	ticket, id := engineFromContext(ctx).GetActiveCMTicketForSession(SessionIDFromContext(ctx))
+	ticket, id := EngineOrDefault(ctx).GetActiveCMTicketForSession(SessionIDFromContext(ctx))
 	if ticket == nil {
 		fmt.Fprintf(hc.Stdout, "%s⚠%s No change ticket set.\n", ansiYellow, ansiReset)
 		fmt.Fprintln(hc.Stdout, "Run: cm set <ticket-id>")
@@ -219,7 +219,7 @@ func cmRequire(ctx context.Context, hc interp.HandlerContext, args []string) err
 	if _, err := filepath.Match(pattern, ""); err != nil {
 		return fmt.Errorf("cm require: invalid pattern %q: %w", pattern, err)
 	}
-	engine := engineFromContext(ctx)
+	engine := EngineOrDefault(ctx)
 	sessionID := SessionIDFromContext(ctx)
 	if !engine.AddCMPatternForSession(sessionID, pattern) {
 		fmt.Fprintf(hc.Stdout, "%s⚠%s Pattern %q is already required in this session.\n",
@@ -240,7 +240,7 @@ func cmProviders(ctx context.Context, hc interp.HandlerContext) error {
 	url := os.Getenv("ADSSH_CM_URL")
 	tokenSet := os.Getenv("ADSSH_CM_TOKEN") != ""
 	strictMode := CMStrictMode()
-	patterns := strings.Join(engineFromContext(ctx).CMPatternsForSession(SessionIDFromContext(ctx)), ",")
+	patterns := strings.Join(EngineOrDefault(ctx).CMPatternsForSession(SessionIDFromContext(ctx)), ",")
 
 	urlStatus := ansiGreen + "✓" + ansiReset
 	if url == "" {

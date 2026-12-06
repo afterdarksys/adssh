@@ -53,7 +53,7 @@ func (grantBinary) Run(ctx context.Context, args []string) error {
 			return nil
 		}
 		// Record before the change; a failed write leaves the role unassumed.
-		if err := engineFromContext(ctx).LogCommand("GRANT", fmt.Sprintf("User %s requested and assumed role %s", session.User, role)); err != nil {
+		if err := EngineOrDefault(ctx).LogCommand("GRANT", fmt.Sprintf("User %s requested and assumed role %s", session.User, role)); err != nil {
 			return fmt.Errorf("grant: audit: %w", err)
 		}
 		if !session.AddPrincipal(role) {
@@ -67,7 +67,7 @@ func (grantBinary) Run(ctx context.Context, args []string) error {
 		if !slices.Contains(session.PrincipalList(), role) {
 			return fmt.Errorf("grant: you do not currently hold role '%s'", role)
 		}
-		if err := engineFromContext(ctx).LogCommand("GRANT", fmt.Sprintf("User %s dropped role %s", session.User, role)); err != nil {
+		if err := EngineOrDefault(ctx).LogCommand("GRANT", fmt.Sprintf("User %s dropped role %s", session.User, role)); err != nil {
 			return fmt.Errorf("grant: audit: %w", err)
 		}
 		if !session.RemovePrincipal(role) {

@@ -109,7 +109,7 @@ func (fourEyesBinary) Run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := engineFromContext(ctx).DecideRequest(token, approver, FourEyesSurfaceShell, true); err != nil {
+		if err := EngineOrDefault(ctx).DecideRequest(token, approver, FourEyesSurfaceShell, true); err != nil {
 			return err
 		}
 		fmt.Fprintf(hc.Stdout, "%s%s✓%s Approved request: %s\n", ansiBold, ansiGreen, ansiReset, token)
@@ -125,7 +125,7 @@ func (fourEyesBinary) Run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := engineFromContext(ctx).DecideRequest(token, approver, FourEyesSurfaceShell, false); err != nil {
+		if err := EngineOrDefault(ctx).DecideRequest(token, approver, FourEyesSurfaceShell, false); err != nil {
 			return err
 		}
 		fmt.Fprintf(hc.Stdout, "%s%s✗%s Denied request: %s\n", ansiBold, ansiRed, ansiReset, token)

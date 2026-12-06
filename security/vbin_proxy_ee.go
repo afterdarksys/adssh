@@ -47,7 +47,7 @@ func init() { Register(proxyBinary{}) }
 
 func (proxyBinary) Run(ctx context.Context, args []string) error {
 	hc := interp.HandlerCtx(ctx)
-	eng := engineFromContext(ctx)
+	eng := EngineOrDefault(ctx)
 	sid := SessionIDFromContext(ctx)
 	if len(args) == 5 && args[1] == "_result" {
 		if RemoteGateProcess() {
