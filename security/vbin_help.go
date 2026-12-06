@@ -42,6 +42,32 @@ func termWidth() int {
 	return cols
 }
 
+// wrapCommaList joins names with commas and wraps at width. It does not drop
+// names. A width under 20 is treated as 20 so a narrow terminal still prints
+// every name.
+func wrapCommaList(names []string, width int) []string {
+	if width < 20 {
+		width = 20
+	}
+	var lines []string
+	var b strings.Builder
+	for i, name := range names {
+		piece := name
+		if i < len(names)-1 {
+			piece += ", "
+		}
+		if b.Len() > 0 && b.Len()+len(piece) > width {
+			lines = append(lines, strings.TrimRight(b.String(), " "))
+			b.Reset()
+		}
+		b.WriteString(piece)
+	}
+	if b.Len() > 0 {
+		lines = append(lines, b.String())
+	}
+	return lines
+}
+
 // ── helpBinary ────────────────────────────────────────────────────────────────
 
 type helpBinary struct{}
@@ -104,29 +130,40 @@ func helpWelcome(w interface{ Write([]byte) (int, error) }) error {
 	fmt.Fprintf(w, "New here? Type %s for a short tour.\n\n", bold("help start"))
 
 	fmt.Fprintf(w, "%s\n", header("CATEGORIES"))
-	cats := HelpCategories()
-	for _, c := range cats {
+	width := termWidth() - 4
+	for _, c := range HelpCategories() {
 		entries := HelpByCategory(c)
 		var names []string
 		for _, e := range entries {
 			names = append(names, e.Name)
 		}
-		preview := strings.Join(names, ", ")
-		if len(preview) > 60 {
-			preview = preview[:57] + "..."
+		fmt.Fprintf(w, "  %s\n", boldCyan(c))
+		for _, line := range wrapCommaList(names, width) {
+			fmt.Fprintf(w, "    %s\n", line)
 		}
-		fmt.Fprintf(w, "  %-10s %s\n", boldCyan(c), preview)
 	}
+
+	fmt.Fprintf(w, "\nEvery name above is a topic: %s\n", bold("help <name>"))
+	fmt.Fprintf(w, "%s prints a one-line summary of each. %s searches them.\n",
+		bold("help list"), bold("help search <word>"))
 
 	fmt.Fprintf(w, "\n%s\n", header("QUICK START"))
 	examples := []struct{ cmd, desc string }{
 		{"help start", "start here: a short tour of adssh"},
 		{"help shell", "pipes, redirection, globs, known limits"},
-		{"help keys", "line editing keys"},
+		{"help editing", "line editing keys"},
 		{"help starlark", "Starlark primer"},
-		{"help list vbin", "list all virtual binaries"},
-		{"help aws", "AWS namespace reference"},
-		{"help 4eyes", "dual-approval gate"},
+		{"help ssh", "how login works"},
+		{"help keys", "SSH login keys"},
+		{"help guard", "listener bans"},
+		{"help image", "read a disk image"},
+		{"help pcap", "read a capture file"},
+		{"help timeline", "verified audit ledger"},
+		{"help watch", "file hashes and baselines"},
+		{"help policy", "Rego allow and deny"},
+		{"help do", "one-shot credentialed command"},
+		{"help host", "signed host profile"},
+		{"help list vbin", "one-line summary of every built-in command"},
 		{"help search <keyword>", "search all topics"},
 	}
 	for _, ex := range examples {

@@ -143,22 +143,51 @@ func HelpByCategory(cat string) []HelpEntry {
 	return out
 }
 
-// PopulateVBINHelp iterates ListVBins() and registers a help entry for each VBIN
-// that does not already have one. Called on every help invocation so dynamically
-// registered VBINs are always included.
+// PopulateVBINHelp registers a help entry for every virtual binary.
+// A topic that already owns the name keeps its text. An empty usage is filled
+// from the command. A topic that documents something else under the same name,
+// such as the Starlark net namespace, gains a COMMAND section so the command
+// is still reachable. Called on every help invocation. A second call does not
+// append the COMMAND section again.
 func PopulateVBINHelp() {
 	for _, vb := range ListVBins() {
-		if _, exists := GetHelp(vb.Name()); exists {
+		usage := strings.TrimSpace(vb.Usage())
+		existing, exists := GetHelp(vb.Name())
+		if !exists {
+			RegisterHelp(HelpEntry{
+				Name:     vb.Name(),
+				Category: "vbin",
+				Summary:  vb.Description(),
+				Usage:    usage,
+				Tags:     []string{vb.Name(), "vbin"},
+			})
 			continue
 		}
-		RegisterHelp(HelpEntry{
-			Name:     vb.Name(),
-			Category: "vbin",
-			Summary:  vb.Description(),
-			Usage:    vb.Usage(),
-			Tags:     []string{vb.Name(), "vbin"},
-		})
+		changed := false
+		if strings.TrimSpace(existing.Usage) == "" && usage != "" {
+			existing.Usage = usage
+			changed = true
+		}
+		if usage != "" && !commandTopicCovers(existing, vb.Name(), usage) {
+			existing.Description = strings.TrimRight(existing.Description, "\n") +
+				"\n\nCOMMAND\n" + vb.Description() + "\n\n" + usage
+			changed = true
+		}
+		if changed {
+			RegisterHelp(*existing)
+		}
 	}
+}
+
+// commandTopicCovers reports whether a topic already documents this command.
+// A usage that is the command ("do --user ...") counts. A usage that is a
+// namespace ("net.<method>") does not.
+func commandTopicCovers(e *HelpEntry, name, usage string) bool {
+	if strings.Contains(e.Description, usage) || strings.Contains(e.Usage, usage) {
+		return true
+	}
+	u := strings.TrimSpace(e.Usage)
+	return u == name || strings.HasPrefix(u, name+" ") || strings.HasPrefix(u, name+"\n")
 }
 
 // wordWrap wraps text at width characters, preserving existing newlines.

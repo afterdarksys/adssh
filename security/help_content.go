@@ -8,6 +8,7 @@ func init() {
 	registerSecurityHelp()
 	registerStarlarkHelp()
 	registerConceptHelp()
+	registerFeatureHelp()
 }
 
 // ── Shell builtins ────────────────────────────────────────────────────────────
@@ -403,7 +404,7 @@ exec_json parses whole numbers as ints. timeout= is in seconds (default 30).`,
 			Name:        "net",
 			Category:    "starlark",
 			Summary:     "Network — HTTP requests and TCP connections",
-			Description: "The net namespace provides HTTP GET, TCP send, and TCP, TLS and UDP dial operations. It is empty in restricted mode.",
+			Description: "The net namespace provides HTTP GET, TCP send, and TCP, TLS and UDP dial operations. It is empty in restricted mode. The enterprise build also has a net command that lists listening sockets. This topic is the Starlark namespace.",
 			Usage:       "net.<method>(args...)",
 			Examples: []HelpExample{
 				{Command: "net.http_get('https://api.example.com/status')", Description: "HTTP GET"},
@@ -429,7 +430,7 @@ exec_json parses whole numbers as ints. timeout= is in seconds (default 30).`,
 			Name:        "data",
 			Category:    "starlark",
 			Summary:     "Data serialization — JSON and YAML parse",
-			Description: "The data namespace parses JSON and YAML strings into Starlark values. Whole JSON numbers parse as ints, the rest as floats. json_dump and yaml_dump encode a dict (string keys), list, tuple, str, int, float, bool or None with sorted keys; any other value is an error. Parsed dicts use index access, d[\"key\"], not d.key.",
+			Description: "The data namespace parses JSON and YAML strings into Starlark values. Whole JSON numbers parse as ints, the rest as floats. json_dump and yaml_dump encode a dict (string keys), list, tuple, str, int, float, bool or None with sorted keys; any other value is an error. Parsed dicts use index access, d[\"key\"], not d.key. assert_type(value, expected) and validate(schema, value) check shape.",
 			Usage:       "data.<method>(value)",
 			Examples: []HelpExample{
 				{Command: `data.json_parse('{"key":"value"}')`, Description: "parse JSON string"},
@@ -827,7 +828,9 @@ policy and written to the audit log before it runs (help policy).
 
 MORE HELP
 help shell: pipes, redirection, globs, and known limits.
-help keys: line editing keys.
+help editing: line editing keys.
+help ssh: how a login is accepted.
+help keys: SSH login keys.
 help starlark: a Starlark primer.
 help adssh-starlark: what adssh adds to Starlark.
 help search followed by a word: search every topic.
@@ -841,10 +844,11 @@ Type exit, or press Ctrl-D on an empty line.`,
 				{Command: `x = 5`, Description: "a Starlark assignment"},
 				{Command: `print(x * 2)`, Description: "Starlark; prints 10"},
 				{Command: `! echo forced`, Description: "always the shell"},
-				{Command: `help keys`, Description: "line editing keys"},
+				{Command: `help editing`, Description: "line editing keys"},
+				{Command: `help keys`, Description: "SSH login keys"},
 				{Command: `exit`, Description: "leave adssh"},
 			},
-			SeeAlso: []string{"shell", "keys", "starlark", "adssh-starlark", "policy"},
+			SeeAlso: []string{"shell", "editing", "ssh", "keys", "starlark", "adssh-starlark", "policy"},
 			Tags:    []string{"start", "tour", "intro", "introduction", "getting started", "begin", "new"},
 		},
 		{
@@ -889,11 +893,11 @@ In restricted mode cd, export, and command names that contain / are refused
 				{Command: `echo $(hostname) ~`, Description: "substitution and home"},
 				{Command: `diff <(ls a) <(ls b)`, Description: "process substitution"},
 			},
-			SeeAlso: []string{"start", "keys", "restricted", "starlark"},
+			SeeAlso: []string{"start", "editing", "restricted", "starlark"},
 			Tags:    []string{"shell", "pipe", "pipeline", "redirect", "redirection", "glob", "heredoc", "fd", "descriptor"},
 		},
 		{
-			Name:     "keys",
+			Name:     "editing",
 			Category: "concept",
 			Summary:  "Line editing keys — emacs and vi, history search, suggestions",
 			Description: `adssh uses emacs keys unless you choose vi. Choose with set_keymap("vi")
@@ -944,8 +948,8 @@ a terminal and is off by default; ADSSH_HIGHLIGHT=1 turns it on at start.`,
 				{Command: `set suggest off`, Description: "no dimmed history suggestions"},
 				{Command: `set highlight on`, Description: "color dangerous commands"},
 			},
-			SeeAlso: []string{"start", "history", "prompt"},
-			Tags:    []string{"keys", "keyboard", "emacs", "vi", "vim", "readline", "ctrl", "shortcut", "suggest", "completion", "tab"},
+			SeeAlso: []string{"start", "history", "prompt", "keys"},
+			Tags:    []string{"editing", "keymap", "keys", "keyboard", "emacs", "vi", "vim", "readline", "ctrl", "shortcut", "suggest", "completion", "tab"},
 		},
 		{
 			Name:     "vbin",
@@ -1007,23 +1011,21 @@ always run.`,
 			Name:     "plugins",
 			Category: "concept",
 			Summary:  "Plugin system — extend adssh with Go shared libraries",
-			Description: `adssh supports plugins as Go shared libraries (.so files) loaded at runtime.
+			Description: `A Go plugin is a shared library (.so). It must export a Plugin symbol
+whose only method is Init(globals). Init receives the session globals and
+may add names there. There is no Name method, no signature check, and no
+hash pin. Load it with sys.load_plugin("/path/to/plugin.so"). A loaded Go
+plugin runs native code with this session's privileges.
 
-A plugin implements the AdsshPlugin interface:
-  Name() string
-  Init(globals starlark.StringDict) error
-
-Load a plugin from Starlark:
-  sys.load_plugin("/path/to/plugin.so")
-
-Once loaded, the plugin's exported Starlark values are available in the
-globals dict under the plugin's Name().
-
-Starlark plugins live in ~/.adssh/plugins/<name>/ as manifest.yaml and plugin.star. Nothing loads until plugin load <name> or sys.load_plugins. Restricted mode refuses that load. A Go .so still uses sys.load_plugin.`,
+Starlark plugins live in ~/.adssh/plugins/<name>/ as manifest.yaml and
+plugin.star. Nothing loads until plugin load <name> or sys.load_plugins.
+Opens are nofollow, must be owned by the effective uid, and must not be
+group- or world-writable. Restricted mode refuses that load. An SSH
+session refuses plugin load and reload. plugin list stays allowed.`,
 			Examples: []HelpExample{
-				{Command: `sys.load_plugin("/opt/adssh/plugins/mycloud.so")`, Description: "load a plugin"},
-				{Command: `plugins["mycloud"].list_resources()`, Description: "use a loaded plugin"},
+				{Command: `sys.load_plugin("/opt/adssh/plugins/mycloud.so")`, Description: "load a Go plugin; Init may add globals"},
 				{Command: `plugin load hello`, Description: "load a checked Starlark plugin"},
+				{Command: `plugin list`, Description: "list plugins; allowed over SSH"},
 			},
 			SeeAlso: []string{"sys", "vbin", "starlark"},
 			Tags:    []string{"plugins", "extensions", "shared library", "so", "load_plugin"},
@@ -1085,13 +1087,349 @@ Colors: put ANSI codes in the string, for example "\x1b[32m" for green and
 				{Command: `PROMPT = "\x1b[32m\\u@\\h\x1b[0m:\\w\\$ "`, Description: "green user@host"},
 				{Command: `RPROMPT = "\\t"`, Description: "time at the right edge"},
 			},
-			SeeAlso: []string{"keys", "start"},
+			SeeAlso: []string{"editing", "start"},
 			// nolint:misspell // "customise"/"colour" kept intentionally alongside their
 			// American spellings so help search matches either variant.
 			Tags: []string{"prompt", "PS1", "PROMPT", "RPROMPT", "terminal", "customise", "customize", "colour", "color"},
 		},
 	}
 
+	for _, e := range entries {
+		RegisterHelp(e)
+	}
+}
+
+// registerFeatureHelp adds topics the welcome screen used to hide: Starlark
+// namespaces that had no page, commands whose name was taken by a concept,
+// and enterprise commands a core build does not register as virtual binaries.
+func registerFeatureHelp() {
+	entries := []HelpEntry{
+		{
+			Name:     "fs",
+			Category: "starlark",
+			Summary:  "Governed file reads and writes",
+			Description: `fs is the Starlark filesystem namespace. Each call is checked as
+starlark.fs.<function> before the file is touched.
+
+READ
+fs.read(path), fs.checksum(path) (SHA-256 hex), fs.exists, fs.is_file,
+fs.is_dir, fs.stat, fs.glob(pattern).
+
+WRITE
+fs.write(path, content, mode=0o644), fs.append(path, content), and
+fs.mkdir(path, mode=0o755). One write or append is capped at 64 MiB.
+There is no delete, rename, copy, chmod, or in-place line edit. Changing
+a file means reading it, building the new text, and writing it back.
+
+Restricted sessions refuse the content reads and the writers. Paths are
+not rewritten here. Which paths are allowed is the Rego policy.`,
+			Usage: "fs.<method>(path, ...)",
+			Examples: []HelpExample{
+				{Command: `fs.read("/etc/hostname")`, Description: "read a file"},
+				{Command: `fs.write("/tmp/out.txt", "hello\n")`, Description: "write mode 0644"},
+				{Command: `fs.mkdir("/tmp/work", mode=0o755)`, Description: "create a directory"},
+				{Command: `fs.checksum("/etc/hostname")`, Description: "SHA-256 hex"},
+			},
+			SeeAlso: []string{"sys", "restricted", "policy"},
+			Tags:    []string{"fs", "file", "write", "read", "mkdir", "checksum", "glob"},
+		},
+		{
+			Name:     "str",
+			Category: "starlark",
+			Summary:  "String helpers, and the str() builtin",
+			Description: `str is a namespace and still the str() builtin. str(5) is "5".
+str.upper("a") is a helper. Helpers are pure: no file, process, or network.
+
+Helpers: split, join, fields, trim, trim_prefix, trim_suffix, contains,
+has_prefix, has_suffix, replace, lower, upper, sprintf, slugify, template.
+split with no separator splits on whitespace.`,
+			Usage: `str(value)
+str.<method>(...)`,
+			Examples: []HelpExample{
+				{Command: `str(5)`, Description: "the builtin; result is \"5\""},
+				{Command: `str.upper("a")`, Description: "helper"},
+				{Command: `str.split("a b c")`, Description: "split on whitespace"},
+				{Command: `str.join(["a", "b"], ",")`, Description: "join"},
+			},
+			SeeAlso: []string{"starlark", "data"},
+			Tags:    []string{"str", "string", "split", "join", "upper", "lower", "sprintf"},
+		},
+		{
+			Name:     "log",
+			Category: "starlark",
+			Summary:  "Starlark log.info, log.warn, and log.error",
+			Description: `log.info, log.warn, and log.error take one message and optional named
+fields. Each call is audited, then the same redacted line is written to
+standard error. An audit failure returns an error and prints nothing.
+The namespace is empty in a restricted session. An SSH login child has
+no audit sink, so log.* fails closed there.
+
+The log command, a different tool, reads sshd and sudo fields from a
+text file. Its usage is attached below when that command is registered.`,
+			Usage: `log.info(msg)
+log.warn(msg)
+log.error(msg)`,
+			Examples: []HelpExample{
+				{Command: `log.info("deployed")`, Description: "audit, then stderr"},
+				{Command: `log.error("failed", unit="nginx")`, Description: "message plus a field"},
+			},
+			SeeAlso: []string{"audit", "sec"},
+			Tags:    []string{"log", "logging", "info", "warn", "error", "audit"},
+		},
+		{
+			Name:     "expect",
+			Category: "starlark",
+			Summary:  "Drive a process on a pty",
+			Description: `expect.spawn(cmd, args=[...], timeout=30) starts a process on a pty
+and returns a handle. The handle has send, sendline, sendcontrol, expect,
+expect_exact, output, and close. expect and expect_exact return the text
+up to and including the match.`,
+			Usage: "expect.spawn(cmd, args=[...], timeout=30)",
+			Examples: []HelpExample{
+				{Command: `proc = expect.spawn("ssh", args=["user@host"], timeout=30)`, Description: "start on a pty"},
+				{Command: `proc.sendline("password")`, Description: "write a line"},
+				{Command: `proc.expect("\\$")`, Description: "read until the match"},
+				{Command: `proc.close()`, Description: "close the process"},
+			},
+			SeeAlso: []string{"sys"},
+			Tags:    []string{"expect", "pty", "spawn", "sendline", "automation"},
+		},
+		{
+			Name:     "i18n",
+			Category: "starlark",
+			Summary:  "Load a string table and translate a key",
+			Description: `i18n.load(lang, dict) stores a string-to-string table for a language.
+i18n.set_lang(lang) selects it. i18n.T(key, ...) returns the stored
+string, with extra arguments formatted in. A missing key returns the
+key, after falling back to the "en" table.`,
+			Usage: `i18n.load(lang, dict)
+i18n.set_lang(lang)
+i18n.T(key, ...)`,
+			Examples: []HelpExample{
+				{Command: `i18n.load("en", {"hello": "Hello"})`, Description: "store a table"},
+				{Command: `i18n.set_lang("en")`, Description: "select it"},
+				{Command: `i18n.T("hello")`, Description: "look up a key"},
+			},
+			SeeAlso: []string{"starlark"},
+			Tags:    []string{"i18n", "translation", "language", "locale"},
+		},
+		{
+			Name:     "cloud",
+			Category: "starlark",
+			Summary:  "Generate a provider command from a resource and an action",
+			Description: `cloud.gen(provider, resource, action, args) returns a command string
+for a registered provider. cloud.register_mapper(provider, callable)
+adds a mapper. The callable is called with the resource, the action,
+and the argument dict. Provider namespaces such as aws, gcp, az, and
+oci are separate topics.`,
+			Usage: `cloud.gen(provider, resource, action, args)
+cloud.register_mapper(provider, callable)`,
+			Examples: []HelpExample{
+				{Command: `cloud.gen("aws", "ec2", "list", {})`, Description: "generate a command string"},
+			},
+			SeeAlso: []string{"aws", "gcp", "az", "oci", "cmdgen"},
+			Tags:    []string{"cloud", "gen", "mapper", "provider"},
+		},
+		{
+			Name:     "az",
+			Category: "starlark",
+			Summary:  "Azure — resource groups, virtual machines, storage, AKS",
+			Description: `The az namespace calls Azure with the default credential chain
+(environment, workload identity, managed identity, Azure CLI).
+Secrets in Azure Key Vault are secrets.az, not this namespace.`,
+			Usage: "az.<service>.<method>(...)",
+			Examples: []HelpExample{
+				{Command: `az.rg.list(sub="subscription-id")`, Description: "list resource groups"},
+				{Command: `az.vm.list(sub="subscription-id", rg="resource-group")`, Description: "list virtual machines"},
+				{Command: `az.vm.start(sub="subscription-id", rg="resource-group", name="vm-name")`, Description: "start a virtual machine"},
+				{Command: `az.storage.list_accounts(sub="subscription-id", rg="resource-group")`, Description: "list storage accounts"},
+				{Command: `az.aks.list_clusters(sub="subscription-id", rg="resource-group")`, Description: "list AKS clusters"},
+			},
+			SeeAlso: []string{"aws", "gcp", "secrets", "cloud"},
+			Tags:    []string{"az", "azure", "vm", "aks", "storage"},
+		},
+		{
+			Name:     "ssh",
+			Category: "concept",
+			Summary:  "How adssh --serve accepts a login",
+			Description: `adssh --serve accepts a public key or an SSH user certificate.
+Passwords, keyboard-interactive, PAM, LDAP, and Kerberos are not
+authenticators.
+
+A raw key line in authorized_keys must carry user="name". A certificate
+is accepted only for its valid principals, and only when a cert-authority
+line signed it. Root login is refused unless ADSSH_SSH_PERMIT_ROOT is
+1, true, or yes.
+
+The listener reads authorized_keys when it starts. A key's expiry= is
+checked at login, so an expired key stops working without a restart.
+A new key is not seen until the listener starts again.
+ADSSH_REVOKED_KEYS, when set, is re-read when it changes. A missing or
+malformed revocation file refuses every login.
+
+Each login is its own process. When that process exits, the listener
+keeps accepting logins. help keys registers a login key. help guard is
+the ban table. help identity, in the enterprise build, is device login,
+OIDC import, and short-lived certificates. Those proofs run inside an
+open session. They do not replace the key check.`,
+			Usage: "adssh --serve",
+			Examples: []HelpExample{
+				{Command: `keys list`, Description: "show registered login keys"},
+				{Command: `guard status`, Description: "show bans and the effective config"},
+				{Command: `help identity`, Description: "device login and certificates"},
+			},
+			SeeAlso: []string{"keys", "guard", "identity", "editing"},
+			Tags:    []string{"ssh", "serve", "login", "authorized_keys", "certificate", "pubkey"},
+		},
+		{
+			Name:     "keys",
+			Category: "vbin",
+			Summary:  "Create an Ed25519 SSH login key and register it in authorized_keys",
+			Description: `keys generate writes a mode-0600 Ed25519 private key and appends the
+public half to authorized_keys. keys add registers a public key that
+already exists. keys list lists keys.
+
+--for sets the expiry. The default is 90 days. The maximum is 366 days.
+Login checks that expiry, so a long-running listener expires a key
+without a restart. Re-adding the same key does not extend its expiry.
+A line with no expiry still loads unless ADSSH_KEYS_REQUIRE_EXPIRY is set.
+
+The listener reads authorized_keys only when it starts. A key registered
+from a running shell is not accepted until that listener starts again.
+Registration refuses an unknown account, root unless
+ADSSH_SSH_PERMIT_ROOT is set, a symlink, loose permissions, and a file
+the listener would reject.`,
+			SeeAlso: []string{"ssh", "guard", "identity"},
+			Tags:    []string{"keys", "ssh", "ed25519", "authorized_keys", "expiry"},
+		},
+		{
+			Name:     "image",
+			Category: "vbin",
+			Summary:  "List partitions, read files, or check a signed manifest",
+			Description: `image reads a disk image. partitions lists the table. ls lists a
+directory. cat writes one file to stdout. verify compares guest files
+to an Ed25519-signed manifest and prints nothing when the signature is
+bad, expired, or tampered. Paths that are not in the manifest are left
+alone.
+
+The image is opened read-only. A symlink, a device node, or a block
+device is refused. A guest path that contains .. is refused. There is
+no format, write, partition-create, or deleted-file recovery.`,
+			SeeAlso: []string{"pcap", "timeline", "watch"},
+			Tags:    []string{"image", "disk", "partition", "manifest", "forensics"},
+		},
+		{
+			Name:     "pcap",
+			Category: "vbin",
+			Summary:  "Read flows and DNS names from a pcap file",
+			Description: `pcap reads a classic pcap file and prints one line per flow, plus DNS
+names. Gzip is accepted. pcapng is not. The file is opened read-only.
+A block device is refused. A name with no slash, such as eth0, is
+refused unless that regular file exists. This command does not capture
+live traffic.`,
+			SeeAlso: []string{"image", "timeline"},
+			Tags:    []string{"pcap", "capture", "flow", "dns", "packet"},
+		},
+		{
+			Name:     "timeline",
+			Category: "vbin",
+			Summary:  "Print the verified audit ledger and current listener bans",
+			Description: `timeline verifies the HMAC audit ledger and prints the newest events,
+then the current listener bans, or bans=unconfigured. A broken link, a
+symlink, or a ledger this process cannot verify prints nothing.`,
+			SeeAlso: []string{"audit", "guard"},
+			Tags:    []string{"timeline", "audit", "ledger", "bans"},
+		},
+		{
+			Name:     "watch",
+			Category: "vbin",
+			Summary:  "Track file hashes in this session and in a private baseline store",
+			Description: `watch set, get, remove, and list track hashes in this session.
+watch baseline set, check, rebaseline, and history keep a private record
+under ADSSH_BASELINE_DIR, or ~/.adssh/baselines when that is unset.
+set refuses when a baseline already exists. check reports a mismatch
+and leaves the stored hash as it is. rebaseline is the replace.`,
+			SeeAlso: []string{"image", "timeline"},
+			Tags:    []string{"watch", "baseline", "hash", "integrity"},
+		},
+		{
+			Name:     "do",
+			Category: "security",
+			Summary:  "One-shot credentialed command (enterprise build)",
+			Description: `do runs one command as another user. The shell stays the uid it
+already had. do is registered in the enterprise build. A build without
+it leaves do as the shell keyword used by for and while.
+
+The form is do --user NAME --reason TEXT -- argv. Policy authorizes the
+argv, not the word do. bash, sh, zsh, dash, fish, and su are refused.
+It requires a live os-root elevation from an admin-audience import.
+Agents, quarantine, and recovery cannot run it. The listener uid does
+not change. A typed sudo is rewritten to do or refused.`,
+			Usage: "do: usage: do --user NAME --reason TEXT -- argv\n\nRequires a live os-root elevation from an admin-audience import. The listener uid does not change.",
+			Examples: []HelpExample{
+				{Command: `do --user root --reason "replace the failed unit" -- systemctl restart nginx`, Description: "one command, not a root shell"},
+			},
+			SeeAlso: []string{"elevate", "policy", "unit", "host"},
+			Tags:    []string{"do", "sudo", "root", "elevation", "privilege"},
+		},
+		{
+			Name:     "host",
+			Category: "security",
+			Summary:  "Signed host profile (enterprise build)",
+			Description: `host prints and checks a signed host profile. It is registered in
+the enterprise build. A build without it runs whatever host is on PATH,
+often the DNS lookup.
+
+host status prints the signed profile. host drift adds live listeners,
+packages, sysctls, and units, and policy_live and adminkeys_live when
+those paths are set. It does not rewrite the profile, start a unit, or
+run a package manager. host verify checks a signature. host commit and
+host rollback move between the installed profile and the previous one.`,
+			Usage: "host: usage: host <drift|status|verify|commit|rollback> [FILE]",
+			Examples: []HelpExample{
+				{Command: `host status`, Description: "print the signed profile"},
+				{Command: `host drift`, Description: "compare the profile with live observations"},
+			},
+			SeeAlso: []string{"do", "posture", "unit", "policy"},
+			Tags:    []string{"host", "profile", "drift", "posture"},
+		},
+		{
+			Name:        "unit",
+			Category:    "security",
+			Summary:     "Governed systemd unit verb (enterprise build)",
+			Description: "unit status, restart, stop, logs, check, and timers are the enterprise verbs for a systemd unit. A typed systemctl of those forms is rewritten onto unit or refused. A build without the enterprise layer does not provide this command.",
+			Usage:       "unit: usage: unit <status|restart|stop|logs|check|timers> [NAME]",
+			SeeAlso:     []string{"do", "journal", "host"},
+			Tags:        []string{"unit", "systemd", "systemctl", "service"},
+		},
+		{
+			Name:        "journal",
+			Category:    "security",
+			Summary:     "Structured journal reader (enterprise build)",
+			Description: "journal reads the systemd journal. A typed journalctl is rewritten onto journal or refused. A build without the enterprise layer does not provide this command.",
+			Usage:       "journal: usage: journal [from NAME] [where PRED] [select FIELDS]",
+			SeeAlso:     []string{"unit", "log", "audit"},
+			Tags:        []string{"journal", "journalctl", "logs"},
+		},
+		{
+			Name:        "disk",
+			Category:    "security",
+			Summary:     "Report free disk space (enterprise build)",
+			Description: "disk reports free space. It does not format a disk or change mounts. A build without the enterprise layer does not provide this command. The image command reads a disk image file and is separate.",
+			Usage:       "disk: usage: disk",
+			SeeAlso:     []string{"image", "posture", "host"},
+			Tags:        []string{"disk", "space", "df"},
+		},
+		{
+			Name:        "posture",
+			Category:    "security",
+			Summary:     "Report listener posture (enterprise build)",
+			Description: "posture reports the listener's posture. It does not start sshd, change listeners, install a firewall, or authorize a command. A build without the enterprise layer does not provide this command.",
+			Usage:       "posture: usage: posture",
+			SeeAlso:     []string{"host", "net", "disk", "guard"},
+			Tags:        []string{"posture", "listener", "observe"},
+		},
+	}
 	for _, e := range entries {
 		RegisterHelp(e)
 	}

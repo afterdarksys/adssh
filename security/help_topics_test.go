@@ -51,9 +51,37 @@ func TestHelpSeeAlsoResolve(t *testing.T) {
 	}
 }
 
+// TestHelpWelcomeListsEveryTopic checks the index names every topic and does
+// not hide the rest behind an ellipsis.
+func TestHelpWelcomeListsEveryTopic(t *testing.T) {
+	PopulateVBINHelp()
+	var buf bytes.Buffer
+	if err := helpWelcome(&buf); err != nil {
+		t.Fatalf("helpWelcome: %v", err)
+	}
+	text := ansiSeq.ReplaceAllString(buf.String(), "")
+	if strings.Contains(text, "...") {
+		t.Fatalf("welcome truncates topic names:\n%s", text)
+	}
+	seen := map[string]bool{}
+	for _, field := range strings.Fields(text) {
+		seen[strings.Trim(field, ",")] = true
+	}
+	for _, e := range AllHelpEntries() {
+		if !seen[e.Name] {
+			t.Errorf("welcome omits topic %s", e.Name)
+		}
+	}
+}
+
 // TestHelpNewTopicsExist checks the tour and reference topics are registered.
 func TestHelpNewTopicsExist(t *testing.T) {
-	for _, name := range []string{"start", "shell", "keys", "adssh-starlark", "starlark"} {
+	PopulateVBINHelp()
+	for _, name := range []string{
+		"start", "shell", "editing", "keys", "ssh", "adssh-starlark", "starlark",
+		"fs", "str", "az", "log", "expect", "i18n", "cloud",
+		"image", "pcap", "timeline", "watch", "do", "host",
+	} {
 		e, ok := GetHelp(name)
 		if !ok {
 			t.Errorf("help %s is missing", name)
@@ -61,6 +89,45 @@ func TestHelpNewTopicsExist(t *testing.T) {
 		}
 		if e.Summary == "" || e.Description == "" {
 			t.Errorf("help %s has no summary or description", name)
+		}
+	}
+	keys, ok := GetHelp("keys")
+	if ok {
+		body := keys.Summary + "\n" + keys.Description
+		if !strings.Contains(body, "authorized_keys") && !strings.Contains(body, "Ed25519") {
+			t.Error("help keys does not describe SSH login keys")
+		}
+	}
+	if editing, ok := GetHelp("editing"); ok && !strings.Contains(editing.Description, "emacs") {
+		t.Error("help editing does not describe line editing")
+	}
+	if plugins, ok := GetHelp("plugins"); ok && strings.Contains(plugins.Description, "Name()") {
+		t.Error("help plugins claims AdsshPlugin.Name()")
+	}
+}
+
+// TestHelpCoversEveryVBin checks each registered command has a topic that
+// documents its usage, and that a second refresh does not duplicate it.
+func TestHelpCoversEveryVBin(t *testing.T) {
+	PopulateVBINHelp()
+	PopulateVBINHelp()
+	byName := map[string]HelpEntry{}
+	for _, e := range AllHelpEntries() {
+		byName[e.Name] = e
+	}
+	for _, vb := range ListVBins() {
+		e, ok := byName[vb.Name()]
+		if !ok {
+			t.Errorf("no help topic for command %s", vb.Name())
+			continue
+		}
+		usage := strings.TrimSpace(vb.Usage())
+		body := e.Usage + "\n" + e.Description
+		if usage != "" && !strings.Contains(body, usage) && !commandTopicCovers(&e, vb.Name(), usage) {
+			t.Errorf("help %s does not document the command usage", vb.Name())
+		}
+		if strings.Count(e.Description, "\nCOMMAND\n") > 1 {
+			t.Errorf("help %s documents the command twice", vb.Name())
 		}
 	}
 }
