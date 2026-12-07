@@ -472,9 +472,7 @@ func takeLogTag(s string) (host, program, pid, msg string, ok bool) {
 	}
 	if strings.HasPrefix(rest, ":") {
 		rest = rest[1:]
-		if strings.HasPrefix(rest, " ") {
-			rest = rest[1:]
-		}
+		rest = strings.TrimPrefix(rest, " ")
 	} else if strings.HasPrefix(rest, " ") {
 		rest = rest[1:]
 	} else if rest != "" {
@@ -513,9 +511,7 @@ func skipLogStructured(s string) (string, bool) {
 		}
 		s = s[end+1:]
 	}
-	if strings.HasPrefix(s, " ") {
-		s = s[1:]
-	}
+	s = strings.TrimPrefix(s, " ")
 	return s, true
 }
 

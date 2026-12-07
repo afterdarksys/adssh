@@ -87,12 +87,12 @@ func (userlandBinary) Run(ctx context.Context, args []string) (err error) {
 		// status so mvdan can apply last-command/pipefail semantics, rather than
 		// treating the writer's EPIPE as a fatal interpreter error.
 		if errors.Is(err, syscall.EPIPE) {
-			return interp.NewExitStatus(uint8(128 + syscall.SIGPIPE))
+			return interp.ExitStatus(128 + syscall.SIGPIPE)
 		}
 		return err
 	}
 	if code != 0 {
-		return interp.NewExitStatus(uint8(code))
+		return interp.ExitStatus(uint8(code))
 	}
 	return nil
 }

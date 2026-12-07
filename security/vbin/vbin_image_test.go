@@ -215,11 +215,9 @@ func isoHeader(t *testing.T, pathTable uint32, terminator bool) []byte {
 		systemArea = 32 * 1024
 		vdSize     = 2048
 	)
-	n := systemArea + vdSize
+	n := systemArea + 2*vdSize
 	if !terminator {
 		n = systemArea + 16*vdSize
-	} else {
-		n = systemArea + 2*vdSize
 	}
 	body := make([]byte, n)
 	writeVD := func(i int, kind byte) {
